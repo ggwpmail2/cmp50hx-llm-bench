@@ -39,19 +39,20 @@ window.RESULTS = {
     },
     {
       id: "swift27", pack: "Пока проверен один вариант.", name: "Swift 1.5 27B", about: "на базе Qwen3.8-27B", state: "тесты идут",
-      title: "Swift 27B силён в коде, но долго читает",
-      text: "На коде HyperQwen выдаёт 173 токена в секунду, на обычном тексте 76: драфтер DFlash2 лучше угадывает код. Агентские задачи ещё идут.",
+      title: "Swift 27B быстр в коде, но ошибается чаще",
+      text: "На коде HyperQwen выдаёт 173 токена в секунду, на обычном тексте 76: драфтер DFlash2 лучше угадывает код. Агентские задачи решает хуже Qwen4.",
       notes: [
         "Перед запуском модель подготовлена скриптом HyperQwen: выходной слой и таблица токенов переведены в int8. Это ускорило генерацию на 6–10 %, чтение промпта не изменилось.",
+        "Агентские задачи шли без thinking, как и у Qwen4. Прогон с thinking идёт отдельно.",
         "Исходная модель с Hugging Face весит 19,5 ГБ, после подготовки 16,5 ГБ."
       ],
       runs: [
         {
-          slot: 4, engine: "HyperQwen", version: "vLLM 0.34.0", quant: "INT4 (W4A16)", size: "16,5 ГБ", state: "агентские задачи идут",
+          slot: 4, engine: "HyperQwen", version: "vLLM 0.34.0", quant: "INT4 (W4A16)", size: "16,5 ГБ", state: "проверяем с thinking",
           quotes: [58, 63], analysis: [103, 124],
           prefill: { "8k": 1221, "30k": 1134, "60k": 1029 },
           code: 173.3, prose: 76.3, vram: [19.6, 19.6], wait: { "8k": 6.5, "30k": 26.4, "60k": 58.1 },
-          fails: [["legacy", "jobqueue"]]
+          fails: [["legacy", "jobqueue"], ["duration", "tsfix", "jobqueue"], ["duration", "ratelimit", "legacy", "jobqueue"]]
         }
       ]
     },
