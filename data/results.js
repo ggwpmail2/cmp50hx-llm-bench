@@ -1,8 +1,8 @@
 window.RESULTS = {
   updated: "2026-12-30",
   verdict: {
-    title: "Для Qwen4-35B пока впереди NInfer",
-    text: "По качеству Strata Ultra не лучше, хотя веса у неё точнее, а промпт и генерация у NInfer быстрее на любой длине. weicj ещё тестируется, итог может измениться."
+    title: "Для Qwen4-35B лучший вариант — NInfer",
+    text: "Он сдал больше агентских задач, ни разу не исказил цитату и быстрее всех генерирует. На промптах до 60k его догоняет weicj, но на 188k weicj медленнее."
   },
   tasks: ["shop", "ttlcache", "duration", "todo", "ratelimit", "tsfix", "legacy", "jobqueue"],
   engines: [
@@ -20,10 +20,16 @@ window.RESULTS = {
       prefill: { "8k": 1176, "30k": 2146, "60k": 2413, "188k": 2578 },
       decode: 101.6, decodeDeep: 90.2, cached: 7.9, start: 45, vram: "17,8 + 16,6"
     },
-    { id: "weicj", slot: 3, name: "weicj vLLM", quant: "NVFP4", version: "0.3.8", pending: true }
+    {
+      id: "weicj", slot: 3, name: "weicj vLLM", quant: "NVFP4", version: "0.3.8",
+      fails: [["shop", "tsfix", "jobqueue"], ["jobqueue"], ["shop", "tsfix", "legacy", "jobqueue"]],
+      quotes: [82, 84], analysis: [79, 100], cjk: 14, glue: 7,
+      prefill: { "8k": 3082, "30k": 2986, "60k": 2881, "188k": 2500 },
+      decode: 136.4, decodeDeep: 64.1, cached: 0.7, start: null, vram: "19,0 + 19,0"
+    }
   ],
   others: [
-    { model: "Swift 1.5 Qwen3.8-27B INT4", engine: "HyperQwen, vLLM 0.34.0", state: "предварительно, с DFlash2", prefill: "1217 / 1132", decode: "100,5" },
+    { model: "Swift 1.5 Qwen3.8-27B INT4", engine: "HyperQwen, vLLM 0.34.0", state: "перемеряется: модель была не подготовлена", prefill: "1217 / 1132", decode: "100,5" },
     { model: "Muse Glimmer 1.5 30B INT4", engine: "weicj, vLLM", state: "в очереди", prefill: "", decode: "" },
     { model: "NemoChonk Nano 95B", engine: "Strata, NInfer", state: "в очереди", prefill: "", decode: "" }
   ]

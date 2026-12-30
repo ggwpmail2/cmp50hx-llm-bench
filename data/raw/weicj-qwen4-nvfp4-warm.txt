@@ -1,0 +1,3 @@
+4k: 8029 tok, first 2.6s -> prefill 3082 t/s
+15k: 29946 tok, first 10.0s -> prefill 2986 t/s
+30k: 59940 tok, first 20.8s -> prefill 2881 t/s

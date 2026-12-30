@@ -69,10 +69,11 @@ code{font-family:ui-monospace,Consolas,monospace;font-size:.9em}
 
 <h2>Как читать результаты</h2>
 <ul class="notes">
-<li>Три прогона дают ориентир, а не доказательство: 21 из 24 против 17 из 24 ещё может быть случайностью.</li>
-<li>У NInfer включён запрет иероглифов, у Strata его не было, поэтому по иероглифам их сравнивать нельзя.</li>
+<li>Три прогона дают ориентир, а не доказательство: 21 из 24 против 16–17 из 24 ещё может быть случайностью.</li>
+<li>У NInfer включён запрет иероглифов, у Strata и weicj его не было, поэтому по иероглифам их сравнивать нельзя.</li>
 <li>Скорость промпта у NInfer снята во время загрузки файлов из сети. Без неё и без калибровки было на 3–6 % быстрее.</li>
-<li>В трёх прогонах тест задачи <code>jobqueue</code> зависал в фоне и был остановлен. Решения в этих прогонах проверку не прошли.</li>
+<li>В пяти прогонах тест задачи <code>jobqueue</code> зависал в фоне и был остановлен. Решения в этих прогонах проверку не прошли.</li>
+<li>Первый запуск weicj занимает около 9,5 минуты: движок компилирует ядра под карту.</li>
 </ul>
 <h2>Стенд</h2>
 <p>2× CMP 50HX 20 ГБ, разблокированы до 66 и 68 SM, 215 Вт на карту, PCIe 2.0 x16, P2P. Xeon E5-2673 v4, 57 ГБ памяти в контейнере. Как разблокировать карты: <a href="https://github.com/ggwpmail2/cmp50hx-unlock-full-power">cmp50hx-unlock-full-power</a>.</p>
@@ -89,7 +90,7 @@ $("legend").innerHTML=done.map(e=>`<li>${name(e)} <span class="muted">${e.quant}
 $("agent").innerHTML=`<thead><tr><th>Задача</th>${done.map(e=>`<th>${name(e)}</th>`).join("")}</tr></thead><tbody>`+R.tasks.map(t=>`<tr><th><code>${t}</code></th>${done.map(e=>`<td><div class="runs">${e.fails.map((x,i)=>{const b=x.includes(t);return `<span class="cell${b?" fail":""}" aria-label="прогон ${i+1}: ${b?"не сдана":"сдана"}" data-tip="${e.name}, ${t}, прогон ${i+1}: ${b?"не сдана":"сдана"}">${b?"×":"✓"}</span>`}).join("")}</div></td>`).join("")}</tr>`).join("")+`<tr><th>Сдано</th>${done.map(e=>`<td><b>${e.fails.reduce((a,x)=>a+R.tasks.length-x.length,0)} из ${R.tasks.length*e.fails.length}</b></td>`).join("")}</tr></tbody>`;
 const rows=(id,list)=>$(id).innerHTML=`<thead><tr><th></th>${done.map(e=>`<th>${name(e)}</th>`).join("")}</tr></thead><tbody>`+list.map(([l,g])=>`<tr><th>${l}</th>${done.map(e=>`<td>${g(e)}</td>`).join("")}</tr>`).join("")+"</tbody>";
 rows("text",[["Дословные цитаты, три прогона",e=>`<b>${e.quotes[0]} из ${e.quotes[1]}</b>`],["Время разбора",e=>`${e.analysis[0]}–${e.analysis[1]} с`],["Иероглифы, 10 русских ответов",e=>e.cjk],["Слова, где смешаны кириллица и латиница",e=>e.glue]]);
-rows("speed",[...["8k","30k","60k","188k"].map(k=>[`Промпт ${k}, t/s`,e=>e.prefill[k]]),["Генерация, t/s",e=>f(e.decode)],["Генерация на 188k, t/s",e=>f(e.decodeDeep)],["Повтор промпта 188k из кеша",e=>f(e.cached)+" с"],["Запуск сервера",e=>e.start+" с"],["Видеопамять, ГБ",e=>e.vram],["Версия",e=>e.version]]);
+rows("speed",[...["8k","30k","60k","188k"].map(k=>[`Промпт ${k}, t/s`,e=>e.prefill[k]]),["Генерация, t/s",e=>f(e.decode)],["Генерация на 188k, t/s",e=>f(e.decodeDeep)],["Повтор промпта 188k из кеша",e=>f(e.cached)+" с"],["Запуск сервера",e=>e.start?e.start+" с":"не измерен"],["Видеопамять, ГБ",e=>e.vram],["Версия",e=>e.version]]);
 function bars(id,groups){const max=Math.max(...groups.flatMap(g=>done.map(g[1])));$(id).innerHTML=groups.map(([l,g])=>`<div class="group"><b>${l}</b>${done.map(e=>`<div class="bar" tabindex="0" data-tip="${e.name}, ${l}: ${f(g(e))} t/s"><span style="width:${g(e)/max*100}%;background:${color(e)}"></span>${f(g(e))}</div>`).join("")}</div>`).join("")}
 bars("prefill",["8k","30k","60k","188k"].map(k=>[`${k} токенов`,e=>e.prefill[k]]));
 bars("decode",[["Короткий запрос",e=>e.decode],["После промпта 188k",e=>e.decodeDeep]]);

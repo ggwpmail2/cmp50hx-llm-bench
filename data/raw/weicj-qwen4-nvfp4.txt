@@ -1,0 +1,14 @@
+500 tok 118.5 t/s
+500 tok 180.9 t/s
+500 tok 114.0 t/s
+avg 137.79605173750332
+500 tok 124.0 t/s
+500 tok 165.2 t/s
+500 tok 115.8 t/s
+avg 134.9870906740733
+4k: 8006 tok, first 6.8s -> prefill 1182 t/s
+15k: 29958 tok, first 10.1s -> prefill 2954 t/s
+30k: 59930 tok, first 20.8s -> prefill 2884 t/s
+cold: prompt 187475 tok, first 75.0s -> prefill 2500 t/s; decode 6 tok = 86.1 t/s; needle OK; answer: '73915'
+cached: prompt 187484 tok, first 0.7s -> prefill 254055 t/s; decode 296 tok = 64.1 t/s; needle OK; answer: 'Секретный код доступа: **73915**\n\n---\n\nЧто касается подробного рассказа о проект'
+weicj: {'cjk': 14, 'glue': 7, 'lat': 116, 'tok': 6884} 80.5 t/s ['意', '味', 'агентствo', 'fragmentированных', 'kubofuturistические', '全', '新', 'beginnут']
