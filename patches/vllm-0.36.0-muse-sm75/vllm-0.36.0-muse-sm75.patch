@@ -1,0 +1,3598 @@
+diff -ruN a/vllm/config/cache.py b/vllm/config/cache.py
+--- a/vllm/config/cache.py	2026-12-30 12:24:32.861465756 +0000
++++ b/vllm/config/cache.py	2026-12-30 12:36:19.159127924 +0000
+@@ -60,6 +60,7 @@
+     "octave_k3v3_compact",
+     "ultraquant_4bit",
+     "int4_per_token_head",
++    "int4_group32",
+     "int8_per_token_head",
+     "fp8_per_token_head",
+     "nvfp4",
+diff -ruN a/vllm/distributed/device_communicators/all_reduce_utils.py b/vllm/distributed/device_communicators/all_reduce_utils.py
+--- a/vllm/distributed/device_communicators/all_reduce_utils.py	2026-12-30 12:24:32.920464160 +0000
++++ b/vllm/distributed/device_communicators/all_reduce_utils.py	2026-12-30 12:36:19.118348948 +0000
+@@ -2,6 +2,7 @@
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+ 
+ import ctypes
++import hashlib
+ import json
+ import os
+ import pickle
+@@ -366,8 +367,10 @@
+         cuda_visible_devices = envs.CUDA_VISIBLE_DEVICES
+         cache_key = cuda_visible_devices or ",".join(str(i) for i in range(num_dev))
+ 
++    # Bound the filename length even when CUDA_VISIBLE_DEVICES uses UUIDs.
++    cache_name = hashlib.sha256(cache_key.encode()).hexdigest()[:32]
+     path = os.path.join(
+-        envs.VLLM_CACHE_ROOT, f"gpu_p2p_access_cache_for_{cache_key}.json"
++        envs.VLLM_CACHE_ROOT, f"gpu_p2p_access_cache_for_{cache_name}.json"
+     )
+     os.makedirs(os.path.dirname(path), exist_ok=True)
+     from vllm.distributed.parallel_state import get_world_group
+diff -ruN a/vllm/envs.py b/vllm/envs.py
+--- a/vllm/envs.py	2026-12-30 12:24:31.144512215 +0000
++++ b/vllm/envs.py	2026-12-30 12:36:19.185804766 +0000
+@@ -1736,6 +1736,9 @@
+     "VLLM_HUMMING_INPUT_QUANT_CONFIG": lambda: maybe_convert_json_str_or_file(
+         os.environ.get("VLLM_HUMMING_INPUT_QUANT_CONFIG", None)
+     ),
++    "VLLM_MUSE_NVFP4_FLASHINFER": lambda: maybe_convert_bool(
++        os.environ.get("VLLM_MUSE_NVFP4_FLASHINFER", "0")
++    ),
+     # Whether to use fp16 accumulator mma
+     "VLLM_HUMMING_USE_F16_ACCUM": lambda: maybe_convert_bool(
+         os.environ.get("VLLM_HUMMING_USE_F16_ACCUM", "0")
+diff -ruN a/vllm/model_executor/layers/fused_moe/experts/fused_humming_moe.py b/vllm/model_executor/layers/fused_moe/experts/fused_humming_moe.py
+--- a/vllm/model_executor/layers/fused_moe/experts/fused_humming_moe.py	2026-12-30 12:24:33.146458045 +0000
++++ b/vllm/model_executor/layers/fused_moe/experts/fused_humming_moe.py	2026-12-30 12:36:19.125807937 +0000
+@@ -306,6 +306,25 @@
+         self.compute_config_str = json.dumps(self.compute_config)
+         self.w13_tuning_config_str = json.dumps(self.w13_tuning_config)
+         self.w2_tuning_config_str = json.dumps(self.w2_tuning_config)
++        self.w2_compute_config_str = self.compute_config_str
++        self.w2_applies_router_weights = self.humming_configs["w2"].use_routed_output_scale
++        if self.w2_applies_router_weights:
++            # SM75 Stream-K merges GEMM1 partials in FP16. The order of
++            # rows within each expert can change which tiles split K.
++            self.w13_tuning_config = [
++                (lo, hi, {**config, "use_stream_k": False})
++                for lo, hi, config in self.w13_tuning_config
++            ]
++            self.w13_tuning_config_str = json.dumps(self.w13_tuning_config)
++            # Keep the entire GEMM2 K reduction in FP32 before narrowing.
++            self.w2_tuning_config = [
++                (lo, hi, {**config, "use_stream_k": False})
++                for lo, hi, config in self.w2_tuning_config
++            ]
++            self.w2_tuning_config_str = json.dumps(self.w2_tuning_config)
++            self.w2_compute_config_str = json.dumps({
++                **self.compute_config, "use_f16_accum": False,
++            })
+ 
+     def _init_buffer_layout(self) -> None:
+         """Precompute the M-independent part of `get_buffer_metas`."""
+@@ -924,6 +943,7 @@
+         moe_kwargs2 = {"top_k": 1, "tuning_config": self.w2_tuning_config_str}
+         moe_kwargs1.update(moe_common_kwargs)
+         moe_kwargs2.update(moe_common_kwargs)
++        moe_kwargs2["compute_config"] = self.w2_compute_config_str
+ 
+         w2_block_size = 64
+         for lower, upper, config in self.w2_tuning_config:
+@@ -1015,6 +1035,8 @@
+             scatter_idx=scatter_idx,
+         )
+ 
++        if self.w2_applies_router_weights:
++            input_scale_2 = topk_weights.float().reshape(-1, 1).contiguous()
+         self.humming_forward(
+             "w2",
+             inputs=inputs,
+@@ -1052,6 +1074,7 @@
+             expert_map=expert_map,
+             outputs=output,
+             num_valid_tokens=valid_tokens,
++            already_weighted=self.w2_applies_router_weights,
+         )
+ 
+ 
+diff -ruN a/vllm/model_executor/layers/fused_moe/moe_fused_mul_sum.py b/vllm/model_executor/layers/fused_moe/moe_fused_mul_sum.py
+--- a/vllm/model_executor/layers/fused_moe/moe_fused_mul_sum.py	2026-12-30 12:24:33.109459046 +0000
++++ b/vllm/model_executor/layers/fused_moe/moe_fused_mul_sum.py	2026-12-30 12:36:19.125514588 +0000
+@@ -21,6 +21,7 @@
+     has_topk_ids: tl.constexpr,
+     has_expert_map: tl.constexpr,
+     has_num_valid: tl.constexpr,
++    already_weighted: tl.constexpr,
+     top_k: tl.constexpr,
+     hidden_size: tl.constexpr,
+     BLOCK_K: tl.constexpr,
+@@ -51,14 +52,16 @@
+                 local_id = tl.load(expert_map_ptr + tl.where(valid, id_val, 0))
+                 take = valid & (local_id >= 0)
+             takes += (take,)  # type: ignore[assignment]
+-            weights += (tl.load(w_row + n).to(tl.float32),)  # type: ignore[assignment]
++            if not already_weighted:
++                weights += (tl.load(w_row + n).to(tl.float32),)  # type: ignore[assignment]
+         # All-padding rows early-return untouched (decode contract past num_recv).
+         if any_valid == 0:
+             return
+     else:
+         for n in tl.static_range(top_k):
+             takes += (True,)  # type: ignore[assignment]
+-            weights += (tl.load(w_row + n).to(tl.float32),)  # type: ignore[assignment]
++            if not already_weighted:
++                weights += (tl.load(w_row + n).to(tl.float32),)  # type: ignore[assignment]
+ 
+     n_tiles: tl.constexpr = (hidden_size + BLOCK_K - 1) // BLOCK_K
+     a_row = inputs_ptr + pid_m.to(tl.int64) * stride_m
+@@ -71,7 +74,10 @@
+         for n in tl.static_range(top_k):
+             if takes[n]:
+                 a = tl.load(a_row + n * hidden_size + offs_k, mask=kmask, other=0.0)
+-                acc += a.to(tl.float32) * weights[n]
++                if already_weighted:
++                    acc += a.to(tl.float32)
++                else:
++                    acc += a.to(tl.float32) * weights[n]
+         tl.store(out_row + offs_k, acc.to(outputs_ptr.dtype.element_ty), mask=kmask)
+ 
+ 
+@@ -102,6 +108,8 @@
+     topk_ids: torch.Tensor | None = None,
+     expert_map: torch.Tensor | None = None,
+     num_valid_tokens: torch.Tensor | None = None,
++    *,
++    already_weighted: bool = False,
+ ) -> torch.Tensor:
+     """Fused kernel for MoE (Mixture of Experts) to perform weighted summation
+     of expert outputs.
+@@ -129,6 +137,8 @@
+             grid never sums stale padding rows. Pass the token count, not
+             token*top_k.
+ 
++        already_weighted: Inputs already include the route weights.
++
+     Returns:
+         The fused weighted sum of expert outputs.
+         Shape: (num_tokens, hidden_size).
+@@ -174,6 +184,7 @@
+             topk_ids is not None,
+             expert_map is not None,
+             num_valid_tokens is not None,
++            already_weighted,
+             top_k,
+             hidden_size,
+             BLOCK_K,
+diff -ruN a/vllm/model_executor/layers/fused_moe/oracle/nvfp4.py b/vllm/model_executor/layers/fused_moe/oracle/nvfp4.py
+--- a/vllm/model_executor/layers/fused_moe/oracle/nvfp4.py	2026-12-30 12:24:33.151457909 +0000
++++ b/vllm/model_executor/layers/fused_moe/oracle/nvfp4.py	2026-12-30 12:36:19.126114936 +0000
+@@ -1,5 +1,6 @@
+ # SPDX-License-Identifier: Apache-2.0
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++from dataclasses import replace
+ from enum import Enum
+ from typing import Any
+ 
+@@ -41,6 +42,7 @@
+     kNvfp4DynamicToken,
+ )
+ from vllm.model_executor.utils import move_parameter, refill_derived
++from vllm.platforms import current_platform
+ 
+ logger = init_logger(__name__)
+ 
+@@ -261,6 +263,20 @@
+         NvFp4MoeBackend.HUMMING,
+         NvFp4MoeBackend.EMULATION,
+     ]
++    if current_platform.is_device_capability(75):
++        from vllm.model_executor.layers.fused_moe.experts.fused_humming_moe import (
++            get_humming_moe_gemm_type,
++        )
++
++        # The SM75 FP16 epilogue consumes router weights in indexed slot order.
++        if (
++            config.in_dtype != torch.float16
++            or config.has_bias
++            or config.activation_format.is_batched
++            or get_humming_moe_gemm_type(config) != "indexed"
++            or envs.VLLM_HUMMING_INPUT_QUANT_CONFIG
++        ):
++            AVAILABLE_BACKENDS.remove(NvFp4MoeBackend.HUMMING)
+     AVAILABLE_BACKENDS = prioritize_humming(AVAILABLE_BACKENDS)
+     per_token_activation = activation_key == kNvfp4DynamicToken
+     if per_token_activation:
+@@ -295,6 +311,14 @@
+ 
+     # Handle explicit moe_backend from user.
+     if requested_backend is not None:
++        if (
++            requested_backend == NvFp4MoeBackend.HUMMING
++            and NvFp4MoeBackend.HUMMING not in AVAILABLE_BACKENDS
++        ):
++            raise ValueError(
++                "SM75 Humming NVFP4 requires bias-free indexed FP16 experts "
++                "without activation quantization."
++            )
+         # For batched activation format, use batched variant if available.
+         if (
+             activation_format.is_batched
+@@ -560,8 +584,15 @@
+         )
+ 
+         assert isinstance(layer, RoutedExperts)
++        humming_configs = layer.humming_configs
++        if current_platform.is_device_capability(75):
++            humming_configs = {
++                **humming_configs,
++                "w2": replace(humming_configs["w2"], use_routed_output_scale=True),
++            }
+         return get_humming_moe_quant_config(
+             layer,
++            humming_configs=humming_configs,
+             gemm1_alpha=getattr(layer, "swiglu_alpha", None),
+             gemm1_beta=getattr(layer, "swiglu_beta", None),
+             gemm1_clamp_limit=swiglu_limit,
+diff -ruN a/vllm/model_executor/layers/linear.py b/vllm/model_executor/layers/linear.py
+--- a/vllm/model_executor/layers/linear.py	2026-12-30 12:24:33.102459235 +0000
++++ b/vllm/model_executor/layers/linear.py	2026-12-30 12:36:19.194458446 +0000
+@@ -1884,7 +1884,9 @@
+         apply = partial(self.quant_method.apply, self, bias=bias_)
+         output_parallel = apply_flattened(apply, input_parallel)
+ 
+-        if self.reduce_results and self.tp_size > 1:
++        if getattr(self.quant_method, "handles_tp_allreduce", False):
++            output = output_parallel
++        elif self.reduce_results and self.tp_size > 1:
+             output = tensor_model_parallel_all_reduce(output_parallel)
+         else:
+             output = output_parallel
+diff -ruN a/vllm/model_executor/layers/quantization/__init__.py b/vllm/model_executor/layers/quantization/__init__.py
+--- a/vllm/model_executor/layers/quantization/__init__.py	2026-12-30 12:24:33.193456773 +0000
++++ b/vllm/model_executor/layers/quantization/__init__.py	2026-12-30 12:36:19.163785674 +0000
+@@ -28,6 +28,7 @@
+     "gptq_marlin",
+     "awq_marlin",
+     "humming",
++    "fractional_q4",
+     "compressed-tensors",
+     "experts_int8",
+     "quark",
+@@ -146,6 +147,7 @@
+     from .fbgemm_fp8 import FBGEMMFp8Config
+     from .fp8 import Fp8Config
+     from .humming import HummingConfig
++    from .fractional_q4 import MuseGlimmerFractionalQ4Config
+     from .inc import INCConfig
+     from .modelopt import (
+         ModelOptFp8Config,
+@@ -186,6 +188,7 @@
+         "deepseek_v4_fp8": deepseek_config,
+         "inkling2": Inkling2QuantConfig,
+         "humming": HummingConfig,
++        "fractional_q4": MuseGlimmerFractionalQ4Config,
+         "online": OnlineQuantizationConfig,
+         # MiniMax-style checkpoints tag `quant_method: "mxfp8"`; load with the
+         # ModelOpt MXFP8 config (same format). The "mxfp8" online shorthand
+diff -ruN a/vllm/model_executor/layers/quantization/fractional_q4.py b/vllm/model_executor/layers/quantization/fractional_q4.py
+--- a/vllm/model_executor/layers/quantization/fractional_q4.py	1970-01-01 00:00:00.000000000 +0000
++++ b/vllm/model_executor/layers/quantization/fractional_q4.py	2026-12-30 12:36:19.093104205 +0000
+@@ -0,0 +1,625 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""SM75 loader for Muse-Glimmer's fractional Q4 checkpoint format.
++
++The Muse-Glimmer 1.5 INT4 export stores uint4 codes in a byte-oriented
++low-nibble-even layout, with fp16 scales and fractional offsets for each
++256-element group.  Humming uses the same affine formulation, but expects
++int32-packed codes.  This module performs only that storage conversion and
++uses Humming SM75 for W4A8 linear layers. A separate group correction
++preserves the checkpoint's fractional offsets.
++"""
++
++from __future__ import annotations
++
++import json
++import weakref
++from dataclasses import replace
++from typing import Any
++
++import torch
++import triton
++import triton.language as tl
++from vllm.distributed import tensor_model_parallel_all_reduce
++from vllm.model_executor.layers.linear import (
++    LinearBase,
++    RowParallelLinear,
++    UnquantizedLinearMethod,
++)
++from vllm.model_executor.layers.quantization.base_config import QuantizeMethodBase
++from vllm.model_executor.layers.quantization.humming import (
++    HummingConfig,
++    HummingLayerQuantizationConfig,
++    HummingLinearMethod,
++)
++from vllm.model_executor.layers.quantization.utils.humming.linear import get_live_param
++from vllm.model_executor.layers.vocab_parallel_embedding import (
++    ParallelLMHead,
++    VocabParallelEmbedding,
++)
++from vllm.model_executor.parameter import ModelWeightParameter
++
++import vllm.utils.humming as _hm
++from vllm.logger import init_logger
++
++_MUSE_LOGGER = init_logger(__name__)
++
++try:
++    from vllm_sm75_muse import w4a8 as _muse_w4a8
++except Exception:  # Keep the Humming fallback when the experimental .so is absent.
++    _muse_w4a8 = None
++
++# Reuse the quantized activation workspace when two projections consume the
++# exact same immutable tensor (Muse computes qkv_proj and output_gate_proj from
++# the same hidden_states).  The weakref + version + workspace pointer checks
++# keep this safe across allocation reuse and CUDA graph capture.
++_LAST_QUANT = None
++_QUANT_GEN = 0
++
++
++def _try_reuse_quant(x, inputs, rows, width, codes, sums, scales) -> bool:
++    cache = _LAST_QUANT
++    if cache is None or cache["gen"] != _QUANT_GEN:
++        return False
++    if cache["x"]() is not x:
++        return False
++    if inputs.data_ptr() != cache["ptr"] or x.data_ptr() != cache["ptr"]:
++        return False
++    if x.shape != cache["x_shape"] or x.stride() != cache["x_stride"]:
++        return False
++    if x.dtype != cache["dtype"]:
++        return False
++    if (rows, width) != cache["shape"]:
++        return False
++    if (
++        codes.data_ptr() != cache["codes_ptr"]
++        or sums.data_ptr() != cache["sums_ptr"]
++        or scales.data_ptr() != cache["scales_ptr"]
++    ):
++        return False
++    return True
++
++
++class MuseFractionalEmbeddingMethod(QuantizeMethodBase):
++    """Packed embedding lookup for model.language_model.embed_tokens."""
++
++    requires_device_loading = False
++
++    def create_weights(
++        self,
++        layer: torch.nn.Module,
++        input_size_per_partition: int,
++        output_partition_sizes: list[int],
++        input_size: int,
++        output_size: int,
++        params_dtype: torch.dtype,
++        **extra_weight_attrs: Any,
++    ) -> None:
++        rows = output_partition_sizes[0]
++        loader = extra_weight_attrs["weight_loader"]
++
++        def make_parameter(
++            name: str,
++            shape: tuple[int, ...],
++            dtype: torch.dtype,
++        ) -> ModelWeightParameter:
++            parameter = ModelWeightParameter(
++                data=torch.empty(shape, dtype=dtype),
++                output_dim=0,
++                input_dim=1,
++                weight_loader=loader,
++            )
++            parameter.param_name = name
++            return parameter
++
++        layer.weight = make_parameter(
++            "weight",
++            (rows, input_size_per_partition // 2),
++            torch.uint8,
++        )
++        layer.weight_scale = make_parameter(
++            "weight_scale",
++            (rows, input_size_per_partition // 256),
++            params_dtype,
++        )
++        layer.zero_point = make_parameter(
++            "zero_point",
++            (rows, input_size_per_partition // 256),
++            params_dtype,
++        )
++
++    def embedding(self, layer: torch.nn.Module, input_: torch.Tensor) -> torch.Tensor:
++        indices = input_.reshape(-1)
++        packed = layer.weight.index_select(0, indices)
++        even = packed & 0x0F
++        odd = packed >> 4
++        hidden_size = packed.shape[-1] * 2
++        codes = torch.stack((even, odd), dim=-1)
++        scales = layer.weight_scale.index_select(0, indices).float()
++        offsets = layer.zero_point.index_select(0, indices).float()
++        groups = scales.shape[-1]
++        group_size = hidden_size // groups
++        output = (codes.reshape(indices.numel(), groups, group_size).float()
++                  + offsets.unsqueeze(-1)) * scales.unsqueeze(-1)
++        return output.reshape(*input_.shape, hidden_size).to(layer.params_dtype)
++
++    def apply(self, layer: torch.nn.Module, *args: Any, **kwargs: Any) -> torch.Tensor:
++        raise RuntimeError("MuseFractionalEmbeddingMethod.apply is not used")
++
++
++@triton.jit
++def _quantize_and_sum(
++    inputs,
++    codes,
++    scales,
++    group_sums,
++    WIDTH: tl.constexpr,
++    NUM_GROUPS: tl.constexpr,
++    PADDED_GROUPS: tl.constexpr,
++    GROUP_SIZE: tl.constexpr,
++):
++    row = tl.program_id(0)
++    groups = tl.arange(0, PADDED_GROUPS)
++    columns = groups[:, None] * GROUP_SIZE + tl.arange(0, GROUP_SIZE)[None, :]
++    mask = groups[:, None] < NUM_GROUPS
++    values = tl.load(inputs + row * WIDTH + columns, mask, other=0).to(tl.float32)
++    amax = tl.max(tl.max(tl.abs(values), 1), 0)
++    # Match the recipe's FP16 token scale before rounding the INT8 codes.
++    scale = tl.maximum(amax / 127.0, 2.0**-24).to(tl.float16).to(tl.float32)
++    integers = tl.extra.cuda.libdevice.rint(values / scale).to(tl.int32)
++    integers = tl.minimum(tl.maximum(integers, -127), 127)
++    tl.store(codes + row * WIDTH + columns, integers.to(tl.int8), mask)
++    tl.store(scales + row, scale)
++    sums = tl.sum(integers, 1).to(tl.float32) * scale
++    tl.store(group_sums + row * NUM_GROUPS + groups, sums, groups < NUM_GROUPS)
++
++
++class MuseW4A8LinearMethod(HummingLinearMethod):
++    """Dynamic INT8 activation with the original fractional Q4 weight grid."""
++
++    def __init__(self, quant_config: HummingLayerQuantizationConfig) -> None:
++        super().__init__(quant_config)
++        self.uses_custom_w4a8 = False
++        self._row_parallel = False
++        self.handles_tp_allreduce = False
++        self._peer_comm = None
++        self._peer_tried = False
++
++    def _try_repack_custom(self, layer: torch.nn.Module) -> bool:
++        if _muse_w4a8 is None:
++            return False
++        k = layer.input_size_per_partition
++        n = layer.output_partition_sizes_sum
++        group_size = self.weight_schema.weight_scale_group_size
++        if (
++            k < 256
++            or k % 256 != 0
++            or group_size != 256
++            or layer.param_dtype != torch.float16
++        ):
++            return False
++        if getattr(layer, "has_bias", False) or getattr(layer, "is_fallback", False):
++            return False
++        for name in ("bias", "zero_bias"):
++            live = get_live_param(layer, name)
++            if live is not None and live.numel() > 0:
++                return False
++        weight = layer.weight
++        scale = layer.weight_scale
++        zp = layer.zero_point
++        if weight is None or scale is None or zp is None:
++            return False
++        if not weight.is_cuda:
++            return False
++        if scale.shape != (n, k // 256) or zp.shape != (n, k // 256):
++            raise RuntimeError(
++                f"Unexpected Muse W4A8 param shapes: scale={tuple(scale.shape)} "
++                f"zero_point={tuple(zp.shape)} expected {(n, k // 256)}"
++            )
++        if weight.numel() * weight.element_size() != n * (k // 2):
++            raise RuntimeError(
++                f"Unexpected Muse W4A8 packed weight bytes: "
++                f"{weight.numel() * weight.element_size()} expected {n * (k // 2)}"
++            )
++        device = weight.device
++        with torch.cuda.device(device):
++            packed = weight.contiguous()
++            scales = scale.contiguous()
++            offsets = (-zp).contiguous()
++            npad = _muse_w4a8.padded_n(n)
++            codes = torch.empty(
++                (k // 64) * npad * 32, dtype=torch.uint8, device=device
++            )
++            params = torch.empty(
++                (k // 256) * npad, dtype=torch.int32, device=device
++            )
++            stream = torch.cuda.current_stream(device).cuda_stream
++            _muse_w4a8.repack_weights(
++                packed, scales, offsets, codes, params, n, npad, k, stream
++            )
++            torch.cuda.current_stream(device).synchronize()
++        layer.register_buffer("_w4a8_codes", codes)
++        layer.register_buffer("_w4a8_params", params)
++        layer._w4a8_npad = npad
++        layer._w4a8_n = n
++        layer._w4a8_k = k
++        layer.weight = torch.nn.Parameter(
++            torch.empty(0, dtype=torch.uint8, device=device), requires_grad=False
++        )
++        layer.weight_scale = torch.nn.Parameter(
++            torch.empty(0, dtype=torch.float16, device=device), requires_grad=False
++        )
++        layer.zero_point = torch.nn.Parameter(
++            torch.empty(0, dtype=torch.float16, device=device), requires_grad=False
++        )
++        return True
++
++    def _try_peer_pipeline(
++        self,
++        layer: torch.nn.Module,
++        codes: torch.Tensor,
++        sums: torch.Tensor,
++        scales: torch.Tensor,
++        out: torch.Tensor,
++        rows: int,
++        n: int,
++        width: int,
++        stream: int,
++    ) -> bool:
++        if _muse_w4a8 is None:
++            return False
++        min_rows = 128 if getattr(layer, "_muse_fuse_reduce", False) else 512
++        if rows < min_rows or rows > 2048 or n > 8192:
++            return False
++        if torch.cuda.is_current_stream_capturing():
++            return False
++        if self._peer_comm is None and not self._peer_tried:
++            self._peer_tried = True
++            try:
++                import torch.distributed as dist
++
++                di = dist.is_initialized()
++                ws = dist.get_world_size() if di else 0
++                dc = torch.cuda.device_count()
++                cu = int(torch.cuda.current_device())
++                if di and ws == 2 and dc >= 2:
++                    device_idx = int(
++                        out.device.index
++                        if out.device.index is not None
++                        else cu
++                    )
++                    self._peer_comm = _muse_w4a8.get_peer_comm(
++                        device_idx, cu, 1 - cu
++                    )
++            except Exception:
++                self._peer_comm = None
++        comm = self._peer_comm
++        if comm is None or not comm.fits(rows, n):
++            return False
++        if getattr(layer, "_muse_fuse_reduce", False):
++            layer._w4a8_pending = comm.run_fused(
++                layer,
++                codes,
++                sums,
++                scales,
++                out,
++                rows,
++                n,
++                width,
++                layer._w4a8_npad,
++                stream,
++            )
++        else:
++            layer._w4a8_pending = None
++            comm.run(
++                layer,
++                codes,
++                sums,
++                scales,
++                out,
++                rows,
++                n,
++                width,
++                layer._w4a8_npad,
++                stream,
++            )
++        return True
++
++    def _apply_custom(
++        self, layer: torch.nn.Module, x: torch.Tensor, bias: torch.Tensor | None
++    ) -> torch.Tensor:
++        inputs = x.reshape(-1, x.size(-1))
++        if not inputs.is_contiguous():
++            inputs = inputs.contiguous()
++        rows, width = inputs.shape
++        n = layer._w4a8_n
++        if rows == 0:
++            return x.new_empty((*x.shape[:-1], n))
++        if inputs.dtype != torch.float16:
++            raise ValueError(f"Muse W4A8 requires FP16 input, got {inputs.dtype}")
++        if width != layer._w4a8_k:
++            raise ValueError(f"Muse W4A8 width mismatch: {width} != {layer._w4a8_k}")
++        global _LAST_QUANT, _QUANT_GEN
++        codes, sums, scales = _muse_w4a8.get_workspace(inputs, rows, width)
++        out = torch.empty((rows, n), dtype=torch.float16, device=inputs.device)
++        reduce_row = bool(
++            self._row_parallel
++            and getattr(layer, "reduce_results", False)
++            and getattr(layer, "tp_size", 1) > 1
++        )
++        if reduce_row:
++            layer._w4a8_pending = None
++        cacheable = inputs.data_ptr() == x.data_ptr()
++        reused = cacheable and _try_reuse_quant(
++            x, inputs, rows, width, codes, sums, scales
++        )
++        with torch.cuda.device(inputs.device):
++            stream = torch.cuda.current_stream(inputs.device).cuda_stream
++            if not reused:
++                _muse_w4a8.quantize_activations(
++                    inputs, codes, sums, scales, rows, width, stream
++                )
++                _QUANT_GEN += 1
++                if cacheable:
++                    _LAST_QUANT = {
++                        "x": weakref.ref(x),
++                        "ptr": inputs.data_ptr(),
++                        "x_shape": x.shape,
++                        "x_stride": x.stride(),
++                        "dtype": x.dtype,
++                        "shape": (rows, width),
++                        "codes_ptr": codes.data_ptr(),
++                        "sums_ptr": sums.data_ptr(),
++                        "scales_ptr": scales.data_ptr(),
++                        "gen": _QUANT_GEN,
++                    }
++                else:
++                    _LAST_QUANT = None
++            pipelined = False
++            if reduce_row:
++                pipelined = self._try_peer_pipeline(
++                    layer, codes, sums, scales, out, rows, n, width, stream
++                )
++            if not pipelined:
++                _muse_w4a8.gemm(
++                    layer._w4a8_codes,
++                    layer._w4a8_params,
++                    codes,
++                    sums,
++                    scales,
++                    out,
++                    rows,
++                    n,
++                    width,
++                    layer._w4a8_npad,
++                    stream,
++                )
++                if reduce_row:
++                    out = tensor_model_parallel_all_reduce(out)
++        live_bias = get_live_param(layer, "bias" if bias is not None else "zero_bias")
++        if live_bias is not None and live_bias.numel() > 0:
++            out = out + live_bias
++        return out.view(*x.shape[:-1], n)
++
++    def apply_prequant(
++        self, layer: torch.nn.Module, prequant: tuple
++    ) -> torch.Tensor:
++        """Consume activation codes produced by a fused norm+quantize kernel."""
++        if not self.uses_custom_w4a8 or _muse_w4a8 is None:
++            raise RuntimeError("Muse W4A8 prequant requires custom weights")
++        x_shape, rows, width, codes, sums, scales = prequant
++        n = layer._w4a8_n
++        if width != layer._w4a8_k:
++            raise ValueError(
++                f"Muse W4A8 prequant width mismatch: {width} != {layer._w4a8_k}"
++            )
++        out = torch.empty((rows, n), dtype=torch.float16, device=codes.device)
++        reduce_row = bool(
++            self._row_parallel
++            and getattr(layer, "reduce_results", False)
++            and getattr(layer, "tp_size", 1) > 1
++        )
++        if reduce_row:
++            layer._w4a8_pending = None
++        with torch.cuda.device(codes.device):
++            stream = torch.cuda.current_stream(codes.device).cuda_stream
++            pipelined = False
++            if reduce_row:
++                pipelined = self._try_peer_pipeline(
++                    layer, codes, sums, scales, out, rows, n, width, stream
++                )
++            if not pipelined:
++                _muse_w4a8.gemm(
++                    layer._w4a8_codes,
++                    layer._w4a8_params,
++                    codes,
++                    sums,
++                    scales,
++                    out,
++                    rows,
++                    n,
++                    width,
++                    layer._w4a8_npad,
++                    stream,
++                )
++                if reduce_row:
++                    out = tensor_model_parallel_all_reduce(out)
++        return out.view(*x_shape[:-1], n)
++
++    def process_weights_after_loading(self, layer: torch.nn.Module) -> None:
++        if layer.is_fallback:
++            raise RuntimeError("Muse W4A8 selected an unquantized linear fallback")
++        self.uses_custom_w4a8 = False
++        if self._try_repack_custom(layer):
++            self.uses_custom_w4a8 = True
++            self._row_parallel = isinstance(layer, RowParallelLinear)
++            self.handles_tp_allreduce = bool(
++                self._row_parallel and getattr(layer, "tp_size", 1) > 1
++            )
++            self.layer_config = None
++            self.locks = None
++            return
++
++        # The loader negates the checkpoint offset for Humming's subtraction.
++        # Decompose (q - zp) * scale into (q - 8) * scale and (8 - zp) * scale.
++        correction = (8 - layer.zero_point.float()) * layer.weight_scale.float()
++        layer.register_buffer("fractional_correction", correction.to(layer.param_dtype))
++        output_size, num_groups = correction.shape
++        # Eight uint4 zero points of 8 packed into a signed int32.
++        packed_zero_point = 0x88888888 - (1 << 32)
++        layer.zero_point.data = torch.full(
++            (output_size // 8, num_groups),
++            packed_zero_point,
++            dtype=torch.int32,
++            device=correction.device,
++        )
++        self.weight_schema = replace(self.weight_schema, is_fp_zero_point=False)
++        super().process_weights_after_loading(layer)
++        if self.layer_config.a_dtype != _hm.dtypes.int8:
++            raise RuntimeError(f"Expected Humming INT8, got {self.layer_config.a_dtype}")
++        # INT8 MMA accumulates in INT32 even when FP16 accumulation is
++        # requested for other Humming linear layers.
++        compute_config = json.loads(self.compute_config)
++        compute_config["use_f16_accum"] = False
++        self.compute_config = json.dumps(compute_config)
++
++    def apply(
++        self,
++        layer: torch.nn.Module,
++        x: torch.Tensor,
++        bias: torch.Tensor | None = None,
++    ) -> torch.Tensor:
++        if self.uses_custom_w4a8:
++            return self._apply_custom(layer, x, bias)
++        inputs = x.reshape(-1, x.size(-1)).contiguous()
++        rows, width = inputs.shape
++        if rows == 0:
++            return x.new_empty((*x.shape[:-1], layer.output_partition_sizes_sum))
++
++        group_size = self.weight_schema.weight_scale_group_size
++        num_groups = width // group_size
++        codes = torch.empty_like(inputs, dtype=torch.int8)
++        scales = torch.empty((rows, 1), dtype=torch.float32, device=x.device)
++        group_sums = torch.empty((rows, num_groups), dtype=x.dtype, device=x.device)
++        _quantize_and_sum[(rows,)](
++            inputs,
++            codes,
++            scales,
++            group_sums,
++            width,
++            num_groups,
++            triton.next_power_of_2(num_groups),
++            group_size,
++            num_warps=4,
++            enable_fp_fusion=False,
++        )
++        result = _hm.humming_forward(
++            self.layer_config,
++            inputs=codes,
++            input_scale=scales,
++            weight=layer.weight,
++            weight_scale=layer.weight_scale,
++            zero_point=layer.zero_point,
++            bias=get_live_param(layer, "bias" if bias is not None else "zero_bias"),
++            locks=self.locks,
++            compute_config=self.compute_config,
++        )
++        result = torch.addmm(result, group_sums, layer.fractional_correction.T)
++        return result.view(*x.shape[:-1], result.size(-1))
++
++
++class MuseGlimmerFractionalQ4Config(HummingConfig):
++    """Quantization config for Muse-Glimmer-1.5-30B-INT4."""
++
++    @classmethod
++    def get_name(cls):
++        return "fractional_q4"
++
++    @classmethod
++    def get_supported_act_dtypes(cls) -> list[torch.dtype]:
++        # The surrounding model runs in FP16. Quantized linear inputs use INT8.
++        return [torch.float16]
++
++    @classmethod
++    def get_min_capability(cls) -> int:
++        return 75
++
++    @classmethod
++    def get_config_filenames(cls) -> list[str]:
++        return []
++
++    @classmethod
++    def from_config(cls, config: dict[str, Any]) -> "MuseGlimmerFractionalQ4Config":
++        return cls(full_config=config)
++
++    @classmethod
++    def override_quantization_method(
++        cls, hf_quant_cfg: dict[str, Any], user_quant, hf_config=None
++    ):
++        # The checkpoint declares fractional_q4 directly. It does not need
++        # an override of another quantization method.
++        return None
++
++    @staticmethod
++    def _input_schema():
++        return _hm.HummingInputSchema(
++            a_dtype=_hm.dtypes.int8,
++            input_quant_mode=_hm.InputQuantizationMode.DynamicToken,
++        )
++
++    @staticmethod
++    def _language_schema(group_size: int):
++        # Keep the optional Humming package lazy during quantization detection
++        # for unrelated model families.
++        class MuseFractionalWeightSchema(_hm.HummingWeightSchema):
++            def process_loaded_weight(
++                self, tensor: torch.Tensor, name: str
++            ) -> torch.Tensor:
++                if name == "weight":
++                    if tensor.dtype != torch.uint8:
++                        raise TypeError(
++                            f"Muse fractional_q4 weights must be uint8, got {tensor.dtype}"
++                        )
++                    return tensor.contiguous().view(torch.int32)
++                if name == "zero_point":
++                    # Muse adds offsets, while Humming subtracts zero points.
++                    tensor = -tensor
++                if name in ("weight_scale", "zero_point"):
++                    # TP4 shards the 19,968-wide MLP into 4,992-wide pieces.
++                    # Replicate the group parameters at the TP boundaries.
++                    return tensor.repeat_interleave(
++                        256 // self.weight_scale_group_size, -1
++                    )
++                return tensor
++
++        return MuseFractionalWeightSchema(
++            b_dtype=_hm.dtypes.uint4,
++            bs_dtype=_hm.dtypes.float16,
++            weight_scale_group_size=group_size,
++            has_zero_point=True,
++            is_fp_zero_point=True,
++        )
++
++    def get_quant_method(
++        self, layer: torch.nn.Module, prefix: str
++    ) -> QuantizeMethodBase | None:
++        if isinstance(layer, VocabParallelEmbedding) and not isinstance(
++            layer, ParallelLMHead
++        ):
++            if prefix.endswith("embed_tokens"):
++                return MuseFractionalEmbeddingMethod()
++            return None
++        if isinstance(layer, LinearBase) and prefix.endswith(".kernel_projection"):
++            # DFlash2 convolution projections are stored in BF16.
++            return UnquantizedLinearMethod()
++        if isinstance(layer, (LinearBase, ParallelLMHead)):
++            partition_size = getattr(layer, "input_size_per_partition", layer.input_size)
++            group_size = 256 if partition_size % 256 == 0 else 128
++            return MuseW4A8LinearMethod(
++                HummingLayerQuantizationConfig(
++                    weight_schema=self._language_schema(group_size),
++                    input_schema=self._input_schema(),
++                    allow_input_schema_fallback=False,
++                )
++            )
++        return None
+diff -ruN a/vllm/model_executor/layers/quantization/modelopt.py b/vllm/model_executor/layers/quantization/modelopt.py
+--- a/vllm/model_executor/layers/quantization/modelopt.py	2026-12-30 12:24:33.195456719 +0000
++++ b/vllm/model_executor/layers/quantization/modelopt.py	2026-12-30 12:36:19.121778147 +0000
+@@ -2882,6 +2882,7 @@
+             input_dim=1,
+             output_dim=0,
+         )
++        layer.orig_dtype = shapes.params_dtype
+         self.register_params(
+             layer,
+             "weight_scale",
+@@ -2935,6 +2936,7 @@
+             output_dim=0,
+         )
+         ob, ib = cdiv(out, 128), in_ // 128
++        layer.orig_dtype = shapes.params_dtype
+         self.register_params(
+             layer,
+             "weight_scale",
+diff -ruN a/vllm/model_executor/models/dflash2_sm75.py b/vllm/model_executor/models/dflash2_sm75.py
+--- a/vllm/model_executor/models/dflash2_sm75.py	1970-01-01 00:00:00.000000000 +0000
++++ b/vllm/model_executor/models/dflash2_sm75.py	2026-12-30 12:36:19.106791746 +0000
+@@ -0,0 +1,383 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""SM75 numerical codec for BF16-trained Qwen DFlash2 drafts.
++
++The DFlash2 checkpoint has BF16 activation boundaries, while a Turing worker
++executes its dense layers in FP16.  The codec makes that cross-dtype contract
++explicit: activation values are rounded at the trained boundaries, the MLP
++wire payload is row-scaled before FP16 storage, and the residual state remains
++in FP32.  It is deliberately a DFlash2-only SM75 path.
++"""
++
++from __future__ import annotations
++
++import os
++
++import torch
++from torch import nn
++
++from vllm.distributed.communication_op import tensor_model_parallel_all_gather
++from vllm.triton_utils import tl, triton
++
++_ACTIVATION_GAIN = 32.0
++_RESIDUAL_GAIN = 256.0
++_HALF_PAYLOAD_LIMIT = 32752.0
++
++
++def synchronize_dflash2_mlp_scales(
++    payload: torch.Tensor, scales: torch.Tensor, tp_size: int
++) -> tuple[torch.Tensor, torch.Tensor]:
++    """Put TP partials in one scale domain before row-parallel reduction."""
++    if tp_size <= 1:
++        return payload, scales
++    gathered_scales = tensor_model_parallel_all_gather(scales, dim=0)
++    shared_scales = gathered_scales.view(tp_size, -1).amax(dim=0)
++    scale_ratio = (scales / shared_scales).to(payload.dtype).unsqueeze(-1)
++    return payload * scale_ratio, shared_scales
++
++
++def should_enable_dflash2_sm75(config: object, runtime_dtype: torch.dtype) -> bool:
++    """Select the codec only for the BF16 DFlash2 checkpoint on Turing."""
++    if os.getenv("VLLM_DFLASH2_SM75_TRANSPORT", "1") == "0":
++        return False
++    if runtime_dtype is not torch.float16 or not torch.cuda.is_available():
++        return False
++
++    checkpoint_dtype = getattr(config, "torch_dtype", None)
++    if checkpoint_dtype is None:
++        checkpoint_dtype = getattr(config, "dtype", None)
++    is_bf16_checkpoint = checkpoint_dtype is torch.bfloat16 or str(
++        checkpoint_dtype
++    ).lower() in {"bf16", "bfloat16", "torch.bfloat16"}
++    return is_bf16_checkpoint and torch.cuda.get_device_capability() == (7, 5)
++
++
++def _round_to_bf16(value: torch.Tensor) -> torch.Tensor:
++    return value.to(torch.bfloat16).float()
++
++
++@triton.jit
++def _bf16_rne(value):
++    """Keep BF16 precision in an FP32 Triton register."""
++    word = value.to(tl.uint32, bitcast=True)
++    tie = (word >> 16) & 1
++    rounded_word = (word + 0x7FFF + tie) & 0xFFFF0000
++    return rounded_word.to(tl.float32, bitcast=True)
++
++
++@triton.jit
++def _sm75_encode_mlp_rows(
++    source_ptr,
++    payload_ptr,
++    scale_ptr,
++    down_projection_l2_bound,
++    intermediate_width: tl.constexpr,
++    activation_gain: tl.constexpr,
++    payload_limit: tl.constexpr,
++    accumulation_limit: tl.constexpr,
++    BLOCK: tl.constexpr,
++):
++    token = tl.program_id(0).to(tl.int64)
++    lane = tl.arange(0, BLOCK)
++    valid = lane < intermediate_width
++    input_base = token * (2 * intermediate_width) + lane
++
++    gate = tl.load(source_ptr + input_base, mask=valid, other=0.0).to(tl.float32)
++    value = tl.load(
++        source_ptr + input_base + intermediate_width, mask=valid, other=0.0
++    ).to(tl.float32)
++    gate = _bf16_rne(gate * activation_gain)
++    value = _bf16_rne(value * activation_gain)
++    gated = _bf16_rne(gate * tl.sigmoid(gate))
++    product = _bf16_rne(gated * value)
++
++    largest = tl.max(tl.abs(product), axis=0)
++    product_l2 = tl.sqrt(tl.sum(product * product, axis=0))
++    required_scale = tl.maximum(
++        largest / payload_limit,
++        product_l2 * down_projection_l2_bound / accumulation_limit,
++    )
++    exponent = tl.ceil(tl.log2(tl.maximum(required_scale, 1.0)))
++    row_scale = tl.exp2(exponent)
++    tl.store(scale_ptr + token, row_scale)
++    tl.store(
++        payload_ptr + token * intermediate_width + lane,
++        product / row_scale,
++        mask=valid,
++    )
++
++
++@triton.jit
++def _sm75_restore_mlp_rows(
++    payload_ptr,
++    scale_ptr,
++    restored_ptr,
++    row_width: tl.constexpr,
++    residual_gain: tl.constexpr,
++    BLOCK: tl.constexpr,
++):
++    token = tl.program_id(0).to(tl.int64)
++    lane = tl.arange(0, BLOCK)
++    valid = lane < row_width
++    offsets = token * row_width + lane
++    payload = tl.load(payload_ptr + offsets, mask=valid, other=0.0).to(tl.float32)
++    multiplier = tl.load(scale_ptr + token).to(tl.float32) / residual_gain
++    tl.store(restored_ptr + offsets, payload * multiplier, mask=valid)
++
++
++@triton.jit
++def _sm75_residual_norm(
++    output_ptr,
++    state_ptr,
++    input_ptr,
++    residual_ptr,
++    weight_ptr,
++    hidden_size: tl.constexpr,
++    epsilon: tl.constexpr,
++    residual_gain: tl.constexpr,
++    WRITES_STATE: tl.constexpr,
++    BLOCK: tl.constexpr,
++):
++    token = tl.program_id(0).to(tl.int64)
++    lane = tl.arange(0, BLOCK)
++    valid = lane < hidden_size
++    offsets = token * hidden_size + lane
++    state = tl.load(input_ptr + offsets, mask=valid, other=0.0).to(tl.float32)
++    if WRITES_STATE:
++        residual = tl.load(residual_ptr + offsets, mask=valid, other=0.0).to(
++            tl.float32
++        )
++        state = _bf16_rne(state * residual_gain + residual)
++        tl.store(state_ptr + offsets, state, mask=valid)
++
++    mean_square = tl.sum(state * state, axis=0) / hidden_size
++    inverse_rms = tl.rsqrt(mean_square + epsilon)
++    weight = tl.load(weight_ptr + lane, mask=valid, other=0.0).to(tl.float32)
++    normalized = _bf16_rne(state * inverse_rms * _bf16_rne(weight))
++    tl.store(output_ptr + offsets, normalized, mask=valid)
++
++
++def _block_size(width: int) -> int:
++    block = triton.next_power_of_2(width)
++    if block > 65536:
++        raise ValueError(f"DFlash2 SM75 row width {width} exceeds codec limits.")
++    return block
++
++
++def _num_warps(width: int) -> int:
++    if width <= 1024:
++        return 4
++    if width <= 8192:
++        return 8
++    return 16
++
++
++def _encode_reference(
++    gate_up: torch.Tensor,
++    down_projection_l2_bound: float,
++    accumulation_limit: float,
++) -> tuple[torch.Tensor, torch.Tensor]:
++    gate, value = gate_up.float().chunk(2, dim=-1)
++    gate = _round_to_bf16(gate * _ACTIVATION_GAIN)
++    value = _round_to_bf16(value * _ACTIVATION_GAIN)
++    product = _round_to_bf16(_round_to_bf16(gate * torch.sigmoid(gate)) * value)
++    product_l2 = torch.linalg.vector_norm(product, dim=-1)
++    required_scale = torch.maximum(
++        product.abs().amax(dim=-1) / _HALF_PAYLOAD_LIMIT,
++        product_l2 * down_projection_l2_bound / accumulation_limit,
++    )
++    scale = torch.exp2(
++        torch.ceil(
++            torch.log2(torch.maximum(required_scale, torch.ones_like(required_scale)))
++        )
++    )
++    return (product / scale.unsqueeze(-1)).to(gate_up.dtype), scale
++
++
++def encode_dflash2_mlp_sm75(
++    gate_up: torch.Tensor,
++    *,
++    down_projection_l2_bound: float = 0.0,
++    accumulation_limit: float = _HALF_PAYLOAD_LIMIT,
++) -> tuple[torch.Tensor, torch.Tensor]:
++    """Encode BF16 SwiGLU rows without overflowing a FP16 down projection.
++
++    ``down_projection_l2_bound`` is the maximum L2 norm of one local output
++    row in the following row-parallel projection.  Cauchy-Schwarz makes the
++    resulting scale a conservative bound on every local partial sum.
++    """
++    if gate_up.ndim < 2 or gate_up.shape[-1] % 2:
++        raise ValueError(
++            "DFlash2 SM75 MLP input must be [..., 2 * intermediate_size], "
++            f"got {tuple(gate_up.shape)}."
++        )
++    if down_projection_l2_bound < 0 or accumulation_limit <= 0:
++        raise ValueError("DFlash2 SM75 projection bounds must be positive.")
++    if not gate_up.is_cuda:
++        return _encode_reference(
++            gate_up, down_projection_l2_bound, accumulation_limit
++        )
++    if gate_up.dtype is not torch.float16:
++        raise ValueError("DFlash2 SM75 MLP codec requires FP16 CUDA inputs.")
++
++    source = gate_up.contiguous()
++    width = source.shape[-1] // 2
++    rows = source.numel() // (2 * width)
++    payload = torch.empty(
++        (*source.shape[:-1], width), dtype=source.dtype, device=source.device
++    )
++    scales = torch.empty(rows, dtype=torch.float32, device=source.device)
++    _sm75_encode_mlp_rows[(rows,)](
++        source,
++        payload,
++        scales,
++        down_projection_l2_bound,
++        intermediate_width=width,
++        activation_gain=_ACTIVATION_GAIN,
++        payload_limit=_HALF_PAYLOAD_LIMIT,
++        accumulation_limit=accumulation_limit,
++        BLOCK=_block_size(width),
++        num_warps=_num_warps(width),
++    )
++    return payload, scales
++
++
++def restore_dflash2_mlp_sm75(
++    projected: torch.Tensor, scales: torch.Tensor
++) -> torch.Tensor:
++    """Decode an MLP projection into the wide residual representation."""
++    if projected.ndim < 2:
++        raise ValueError("DFlash2 SM75 projected MLP output must have rows.")
++    width = projected.shape[-1]
++    rows = projected.numel() // width
++    if scales.numel() != rows:
++        raise ValueError("DFlash2 SM75 MLP scale count does not match its rows.")
++    if not projected.is_cuda:
++        return (
++            projected.float() * (scales.reshape(-1, 1) / _RESIDUAL_GAIN)
++        ).to(projected.dtype)
++    if projected.dtype is not torch.float16:
++        raise ValueError("DFlash2 SM75 MLP restore requires FP16 CUDA inputs.")
++
++    source = projected.contiguous()
++    restored = torch.empty_like(source)
++    _sm75_restore_mlp_rows[(rows,)](
++        source,
++        scales,
++        restored,
++        row_width=width,
++        residual_gain=_RESIDUAL_GAIN,
++        BLOCK=_block_size(width),
++        num_warps=_num_warps(width),
++    )
++    return restored
++
++
++class Sm75DFlash2ResidualNorm(nn.Module):
++    """RMSNorm that bridges FP16 layers and DFlash2's wide residual state."""
++
++    def __init__(self, hidden_size: int, eps: float, dtype: torch.dtype) -> None:
++        super().__init__()
++        self.hidden_size = hidden_size
++        self.variance_epsilon = eps
++        self.weight = nn.Parameter(
++            torch.ones(hidden_size, dtype=dtype), requires_grad=False
++        )
++
++    def _run_reference(
++        self, x: torch.Tensor, residual: torch.Tensor | None
++    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
++        state = x.float()
++        if residual is not None:
++            state = _round_to_bf16(state * _RESIDUAL_GAIN + residual.float())
++        output = _round_to_bf16(
++            state
++            * torch.rsqrt(
++                state.square().mean(dim=-1, keepdim=True) + self.variance_epsilon
++            )
++            * _round_to_bf16(self.weight.float())
++        ).to(self.weight.dtype)
++        return output if residual is None else (output, state)
++
++    def forward(
++        self, x: torch.Tensor, residual: torch.Tensor | None = None
++    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
++        if not x.is_cuda:
++            return self._run_reference(x, residual)
++        if x.dtype not in (torch.float16, torch.float32):
++            raise ValueError("DFlash2 SM75 RMSNorm requires FP16 or FP32 CUDA inputs.")
++
++        source = x.contiguous()
++        incoming_state = residual.contiguous() if residual is not None else source
++        rows = source.numel() // self.hidden_size
++        output = torch.empty_like(source, dtype=self.weight.dtype)
++        next_state = (
++            torch.empty_like(source, dtype=torch.float32)
++            if residual is not None
++            else output
++        )
++        _sm75_residual_norm[(rows,)](
++            output,
++            next_state,
++            source,
++            incoming_state,
++            self.weight,
++            hidden_size=self.hidden_size,
++            epsilon=self.variance_epsilon,
++            residual_gain=_RESIDUAL_GAIN,
++            WRITES_STATE=residual is not None,
++            BLOCK=_block_size(self.hidden_size),
++            num_warps=_num_warps(self.hidden_size),
++        )
++        return output if residual is None else (output, next_state)
++
++
++class Sm75DFlash2MLP(nn.Module):
++    """SM75 implementation of DFlash2's BF16-trained SwiGLU transport."""
++
++    def __init__(self, mlp: nn.Module) -> None:
++        super().__init__()
++        self.gate_up_proj = mlp.gate_up_proj
++        self.down_proj = mlp.down_proj
++        self._down_projection_l2_bound: float | None = None
++        self._accumulation_limit: float | None = None
++
++    def initialize_down_projection_bound(self) -> None:
++        """Derive a finite FP16 partial-sum bound from loaded local weights."""
++        weight = getattr(self.down_proj, "weight", None)
++        if not isinstance(weight, torch.Tensor) or weight.ndim != 2:
++            raise ValueError(
++                "DFlash2 SM75 transport requires an unquantized 2-D down projection."
++            )
++        tp_size = max(1, int(getattr(self.down_proj, "tp_size", 1)))
++        with torch.no_grad():
++            self._down_projection_l2_bound = float(
++                torch.linalg.vector_norm(weight.float(), dim=1).amax().item()
++            )
++        # Each rank contributes a FP16 tensor to the row-parallel all-reduce.
++        self._accumulation_limit = _HALF_PAYLOAD_LIMIT / tp_size
++
++    def forward(self, x: torch.Tensor) -> torch.Tensor:
++        if (
++            self._down_projection_l2_bound is None
++            or self._accumulation_limit is None
++        ):
++            raise RuntimeError(
++                "DFlash2 SM75 projection bounds were not initialized after "
++                "loading weights."
++            )
++        gate_up, _ = self.gate_up_proj(x / _ACTIVATION_GAIN)
++        payload, scales = encode_dflash2_mlp_sm75(
++            gate_up,
++            down_projection_l2_bound=self._down_projection_l2_bound,
++            accumulation_limit=self._accumulation_limit,
++        )
++        payload, scales = synchronize_dflash2_mlp_scales(
++            payload, scales, int(getattr(self.down_proj, "tp_size", 1))
++        )
++        projected, _ = self.down_proj(payload)
++        return restore_dflash2_mlp_sm75(projected, scales)
++
++
++def dflash2_sm75_residual_gain() -> float:
++    return _RESIDUAL_GAIN
+diff -ruN a/vllm/model_executor/models/muse_glimmer.py b/vllm/model_executor/models/muse_glimmer.py
+--- a/vllm/model_executor/models/muse_glimmer.py	2026-12-30 12:24:33.306453715 +0000
++++ b/vllm/model_executor/models/muse_glimmer.py	2026-12-30 12:36:19.223761830 +0000
+@@ -41,6 +41,7 @@
+ import numpy as np
+ import torch
+ import torch.nn.functional as F
++import vllm_sm75_muse as sm75_muse
+ from torch import nn
+ from transformers import BatchFeature, MuseGlimmerConfig, MuseGlimmerProcessor
+ 
+@@ -100,8 +101,11 @@
+     SupportsMultiModal,
+     SupportsPP,
+ )
++from vllm.platforms import current_platform
++
+ from .utils import (
+     AutoWeightsLoader,
++    PPMissingLayer,
+     WeightsMapper,
+     extract_layer_index,
+     make_empty_intermediate_tensors_factory,
+@@ -576,13 +580,40 @@
+ 
+ 
+ class MuseGlimmerVisionMLP(nn.Module):
+-    def __init__(self, hidden_size: int, intermediate_size: int) -> None:
++    def __init__(
++        self,
++        hidden_size: int,
++        intermediate_size: int,
++        prefix: str = "",
++        use_data_parallel: bool = False,
++        fp32_output: bool = False,
++    ) -> None:
+         super().__init__()
+-        self.c_fc = nn.Linear(hidden_size, intermediate_size, bias=True)
+-        self.c_proj = nn.Linear(intermediate_size, hidden_size, bias=True)
++        # Shard the two large MLP matrices like the vision attention projections.
++        # A plain nn.Linear here replicated ~2.7 GiB of BF16 weights on every TP
++        # rank, which leaves no room for automatic KV sizing on 16 GiB T10s.
++        self.c_fc = ColumnParallelLinear(
++            hidden_size,
++            intermediate_size,
++            bias=True,
++            prefix=f"{prefix}.c_fc",
++            disable_tp=use_data_parallel,
++        )
++        self.c_proj = RowParallelLinear(
++            intermediate_size,
++            hidden_size,
++            bias=True,
++            input_is_parallel=True,
++            prefix=f"{prefix}.c_proj",
++            params_dtype=torch.float32 if fp32_output else None,
++            disable_tp=use_data_parallel,
++        )
+ 
+     def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
+-        return self.c_proj(F.gelu(self.c_fc(hidden_states)))
++        intermediate, _ = self.c_fc(hidden_states)
++        intermediate = F.gelu(intermediate)
++        output, _ = self.c_proj(intermediate.to(self.c_proj.weight.dtype))
++        return output
+ 
+ 
+ class MuseGlimmerVisionBlock(nn.Module):
+@@ -592,6 +623,7 @@
+         num_heads: int,
+         intermediate_size: int,
+         prefix: str = "",
++        fp32_mlp_output: bool = False,
+     ) -> None:
+         super().__init__()
+         self.ln_1 = nn.LayerNorm(hidden_size)
+@@ -601,7 +633,13 @@
+             prefix=f"{prefix}.attn",
+         )
+         self.ln_2 = nn.LayerNorm(hidden_size)
+-        self.mlp = MuseGlimmerVisionMLP(hidden_size, intermediate_size)
++        self.mlp = MuseGlimmerVisionMLP(
++            hidden_size,
++            intermediate_size,
++            prefix=f"{prefix}.mlp",
++            use_data_parallel=self.attn.use_data_parallel,
++            fp32_output=fp32_mlp_output,
++        )
+ 
+     def forward(
+         self,
+@@ -653,6 +691,13 @@
+             torch.zeros(config.pos_emb_height * config.pos_emb_width, hidden_size)
+         )
+         self.ln_pre = nn.LayerNorm(hidden_size)
++        # The final ViT MLP can produce values outside FP16's range before
++        # the post-LayerNorm. Keep its down projection and final residual in
++        # FP32 on Turing, then cast the normalized embeddings back to FP16.
++        fp32_output = (
++            torch.get_default_dtype() == torch.float16
++            and current_platform.is_device_capability(75)
++        )
+         self.transformer = nn.ModuleList(
+             [
+                 MuseGlimmerVisionBlock(
+@@ -660,6 +705,9 @@
+                     config.num_attention_heads,
+                     config.intermediate_size,
+                     prefix=f"{prefix}.transformer.{layer_idx}",
++                    fp32_mlp_output=(
++                        fp32_output and layer_idx == config.num_hidden_layers - 1
++                    ),
+                 )
+                 for layer_idx in range(config.num_hidden_layers)
+             ]
+@@ -670,7 +718,9 @@
+         self.fp8_padded_hidden_size = get_fp8_padded_hidden_size(
+             config.num_attention_heads, self.head_dim
+         )
+-        self.ln_post = nn.LayerNorm(hidden_size)
++        self.ln_post = nn.LayerNorm(
++            hidden_size, dtype=torch.float32 if fp32_output else None
++        )
+ 
+         expected_output = hidden_size * self.merge_size**2
+         if out_hidden_size != expected_output:
+@@ -959,7 +1009,7 @@
+         hidden_states = hidden_states.squeeze(0)
+         if inverse is not None:
+             hidden_states = hidden_states[inverse]
+-        hidden_states = self.ln_post(hidden_states)
++        hidden_states = self.ln_post(hidden_states).to(hidden_states.dtype)
+         return self._pixel_shuffle_downsample(
+             hidden_states,
+             async_tensor_h2d(np.concatenate(shuffle_orders), device=device),
+@@ -1011,8 +1061,21 @@
+             )
+         self.act_fn = SiluAndMul()
+ 
+-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+-        gate_up, _ = self.gate_up_proj(x)
++    def forward(self, x: torch.Tensor | None, prequant=None) -> torch.Tensor:
++        if prequant is not None:
++            gate_up = self.gate_up_proj.quant_method.apply_prequant(
++                self.gate_up_proj, prequant
++            )
++        else:
++            gate_up, _ = self.gate_up_proj(x)
++        if getattr(self.down_proj.quant_method, "uses_custom_w4a8", False):
++            from vllm_sm75_muse.muse_fast import silu_quant
++
++            sq = silu_quant(gate_up)
++            if sq is not None:
++                return self.down_proj.quant_method.apply_prequant(
++                    self.down_proj, sq
++                )
+         x = self.act_fn(gate_up)
+         x, _ = self.down_proj(x)
+         return x
+@@ -1097,6 +1160,13 @@
+ 
+         is_sliding = config.layer_types[self.layer_idx] == "sliding_attention"
+         sliding_window = config.sliding_window if is_sliding else None
++        # v0.34 skip-layer padding uses the target's head count. The DFlash
++        # draft has wider pages, so let the planner size each SWA group.
++        if is_sliding and cache_config is not None and cache_config.cache_dtype == "int4_group32":
++            from copy import copy
++
++            cache_config = copy(cache_config)
++            cache_config.cache_dtype = "float16"
+         self.attn = Attention(
+             self.num_heads,
+             self.head_dim,
+@@ -1112,9 +1182,13 @@
+     def forward(
+         self,
+         positions: torch.Tensor,
+-        hidden_states: torch.Tensor,
++        hidden_states: torch.Tensor | None,
++        prequant=None,
+     ) -> torch.Tensor:
+-        qkv, _ = self.qkv_proj(hidden_states)
++        if prequant is not None:
++            qkv = self.qkv_proj.quant_method.apply_prequant(self.qkv_proj, prequant)
++        else:
++            qkv, _ = self.qkv_proj(hidden_states)
+         q, k, v = qkv.split([self.q_size, self.kv_size, self.kv_size], dim=-1)
+ 
+         # QK-norm over head_dim, fp32, applied BEFORE RoPE; then pre-scale q.
+@@ -1131,7 +1205,12 @@
+         attn_output = self.attn(q, k, v)
+ 
+         # Gate reads the layer input hidden states (not the attn output).
+-        gate, _ = self.output_gate_proj(hidden_states)
++        if prequant is not None:
++            gate = self.output_gate_proj.quant_method.apply_prequant(
++                self.output_gate_proj, prequant
++            )
++        else:
++            gate, _ = self.output_gate_proj(hidden_states)
+         attn_output = torch.sigmoid(gate) * attn_output
+ 
+         output, _ = self.o_proj(attn_output)
+@@ -1147,6 +1226,7 @@
+         prefix: str = "",
+     ) -> None:
+         super().__init__()
++        self.use_sm75_muse_norm = sm75_muse.use_fused_norm(config, quant_config)
+         self.self_attn = MuseGlimmerAttention(
+             config=config,
+             cache_config=cache_config,
+@@ -1179,6 +1259,87 @@
+         hidden_states: torch.Tensor,
+         residual: torch.Tensor | None,
+     ) -> tuple[torch.Tensor, torch.Tensor]:
++        if self.use_sm75_muse_norm and hidden_states.size(0) < 1000000000:
++            from vllm_sm75_muse.muse_fast import (
++                _fused_decoder_mlp_chunked,
++                norm,
++                norm_quant,
++                norm_residual_fused,
++                post_attn_norm_quant_fused,
++            )
++
++            o_proj = self.self_attn.o_proj
++            down_proj = self.mlp.down_proj
++            oq = getattr(o_proj, "quant_method", None)
++            dq = getattr(down_proj, "quant_method", None)
++            o_custom = bool(getattr(oq, "uses_custom_w4a8", False))
++            d_custom = bool(getattr(dq, "uses_custom_w4a8", False))
++            o_proj._muse_fuse_reduce = o_custom
++            down_proj._muse_fuse_reduce = d_custom
++
++            attn_q = None
++            if getattr(
++                self.self_attn.qkv_proj.quant_method, "uses_custom_w4a8", False
++            ) and getattr(
++                self.self_attn.output_gate_proj.quant_method,
++                "uses_custom_w4a8",
++                False,
++            ):
++                attn_q = norm_quant(self.input_layernorm, hidden_states)
++            if attn_q is not None:
++                x = self.self_attn(positions, None, prequant=attn_q)
++            else:
++                x = self.self_attn(
++                    positions, norm(self.input_layernorm, hidden_states)
++                )
++            chunked = None
++            if o_custom and d_custom:
++                chunked = _fused_decoder_mlp_chunked(
++                    self.post_attention_layernorm,
++                    self.pre_feedforward_layernorm,
++                    self.post_feedforward_layernorm,
++                    self.mlp,
++                    x,
++                    hidden_states,
++                    o_proj,
++                )
++                if chunked is not None:
++                    return chunked
++            fused_post = None
++            if o_custom:
++                fused_post = post_attn_norm_quant_fused(
++                    self.post_attention_layernorm,
++                    x,
++                    hidden_states,
++                    self.pre_feedforward_layernorm,
++                    o_proj,
++                )
++            mlp_q = None
++            if fused_post is not None:
++                residual, mlp_q = fused_post
++            else:
++                residual = norm(self.post_attention_layernorm, x, hidden_states)
++                if getattr(
++                    self.mlp.gate_up_proj.quant_method,
++                    "uses_custom_w4a8",
++                    False,
++                ):
++                    mlp_q = norm_quant(
++                        self.pre_feedforward_layernorm, residual
++                    )
++            if mlp_q is not None:
++                x = self.mlp(None, prequant=mlp_q)
++            else:
++                x = self.mlp(norm(self.pre_feedforward_layernorm, residual))
++            y = None
++            if d_custom:
++                y = norm_residual_fused(
++                    self.post_feedforward_layernorm, x, residual, down_proj
++                )
++            if y is None:
++                y = norm(self.post_feedforward_layernorm, x, residual)
++            return y, residual
++
+         # Gemma2-style sandwich, replicated explicitly (matches HF MuseGlimmer).
+         residual = hidden_states
+         hidden_states = self.input_layernorm(hidden_states)
+@@ -1196,6 +1357,8 @@
+ 
+ @support_torch_compile
+ class MuseGlimmerModel(nn.Module, EagleModelMixin):
++    supports_aux_hidden_states_over_pp = True
++
+     def __init__(self, *, vllm_config: VllmConfig, prefix: str = ""):
+         super().__init__()
+         config = _text_config(vllm_config.model_config.hf_config)
+@@ -1204,9 +1367,22 @@
+         self.config = config
+         self.quant_config = quant_config
+ 
++        embed_method = None
++        if sm75_muse.use_fast_kernels(quant_config):
++            from vllm_sm75_muse.muse_embed import PackedMuseEmbedding
++
++            sm75_muse.check_target(config)
++            embed_method = PackedMuseEmbedding()
++        elif quant_config is not None and quant_config.get_name() == "modelopt_mixed":
++            from .muse_nvfp4 import PackedMuseEmbedding
++
++            embed_method = PackedMuseEmbedding()
+         self.embed_tokens = VocabParallelEmbedding(
+             config.vocab_size,
+             config.hidden_size,
++            quant_method=embed_method,
++            quant_config=quant_config,
++            prefix=maybe_prefix(prefix, "embed_tokens"),
+         )
+         # MuseGlimmer normalizes token embeddings with a weightless RMSNorm instead of
+         # Gemma's sqrt(hidden_size) multiplier.
+@@ -1249,9 +1425,12 @@
+             assert intermediate_tensors is not None
+             hidden_states = intermediate_tensors["hidden_states"]
+             residual = intermediate_tensors["residual"]
+-        aux_hidden_states = self._maybe_add_hidden_state(
+-            [], self.start_layer, hidden_states, None
+-        )
++        remote_aux = self.collect_remote_aux_hidden_states(intermediate_tensors)
++        aux_hidden_states: list[torch.Tensor] = []
++        if get_pp_group().is_first_rank:
++            self._maybe_add_hidden_state(
++                aux_hidden_states, self.start_layer, hidden_states, None
++            )
+         for layer_idx, layer in enumerate(
+             islice(self.layers, self.start_layer, self.end_layer),
+             start=self.start_layer,
+@@ -1262,9 +1441,14 @@
+             )
+         if not get_pp_group().is_last_rank:
+             return IntermediateTensors(
+-                {"hidden_states": hidden_states, "residual": residual}
++                {
++                    "hidden_states": hidden_states,
++                    "residual": residual,
++                    **self.pack_local_aux_hidden_states(aux_hidden_states),
++                }
+             )
+         hidden_states = self.norm(hidden_states)
++        aux_hidden_states = remote_aux + aux_hidden_states
+         if len(aux_hidden_states) > 0:
+             return hidden_states, aux_hidden_states
+         return hidden_states
+@@ -1329,6 +1513,8 @@
+             ".mlp.fc1.": ".mlp.c_fc.",
+             ".mlp.fc2.": ".mlp.c_proj.",
+             ".self_attn.gate_proj": ".self_attn.output_gate_proj",
++            ".weight_packed": ".weight",
++            ".weight_offset": ".zero_point",
+         },
+         orig_to_new_prefix={
+             "model.rotary_emb.": None,
+@@ -1410,12 +1596,15 @@
+             self.vision_projection = None
+             self.perception_emb_norm = None
+ 
+-        self.lm_head = ParallelLMHead(
+-            text_config.vocab_size,
+-            text_config.hidden_size,
+-            quant_config=quant_config,
+-            prefix=maybe_prefix(prefix, "lm_head"),
+-        )
++        if get_pp_group().is_last_rank:
++            self.lm_head = ParallelLMHead(
++                text_config.vocab_size,
++                text_config.hidden_size,
++                quant_config=quant_config,
++                prefix=maybe_prefix(prefix, "lm_head"),
++            )
++        else:
++            self.lm_head = PPMissingLayer()
+         self.output_multiplier = text_config.output_multiplier
+         self.final_logit_softcapping = text_config.final_logit_softcapping
+         self.logits_processor = LogitsProcessor(text_config.vocab_size)
+@@ -1517,8 +1706,89 @@
+         return logits
+ 
+     def load_weights(self, weights: Iterable[tuple[str, torch.Tensor]]) -> set[str]:
++        # The INT4 vision tower is exported with the same packed tensors as the
++        # language model, while the native vision modules intentionally remain
++        # ordinary ``nn.Linear`` layers.  Dequantize those 300 vision matrices
++        # one module at a time before handing them to the normal mapper.  This
++        # keeps the exact checkpoint values and avoids a second quantized vision
++        # implementation just for the SM75 path.
++        pending: dict[str, dict[str, torch.Tensor]] = {}
++
++        def dequantized_weights():
++            for name, tensor in weights:
++                if not name.startswith("model.vision_tower.layers."):
++                    yield name, tensor
++                    continue
++
++                if name.endswith(".weight_packed"):
++                    base = name.removesuffix(".weight_packed")
++                    pending.setdefault(base, {})["packed"] = tensor
++                elif name.endswith(".weight_min"):
++                    base = name.removesuffix(".weight_min")
++                    pending.setdefault(base, {})["min"] = tensor
++                elif name.endswith(".weight_scale"):
++                    base = name.removesuffix(".weight_scale")
++                    pending.setdefault(base, {})["scale"] = tensor
++                elif name.endswith(".weight") and tensor.dtype == torch.int8:
++                    base = name.removesuffix(".weight")
++                    pending.setdefault(base, {})["weight"] = tensor
++                else:
++                    yield name, tensor
++                    continue
++
++                entry = pending.get(base)
++                if entry is None:
++                    continue
++                if "packed" in entry and "scale" in entry and "min" in entry:
++                    packed = entry.pop("packed")
++                    scale = entry.pop("scale")
++                    minimum = entry.pop("min")
++                    even = packed.to(torch.uint8) & 0x0F
++                    odd = packed.to(torch.uint8) >> 4
++                    codes = torch.stack((even, odd), dim=-1).reshape(
++                        packed.shape[0], -1
++                    )
++                    group = codes.shape[-1] // scale.shape[-1]
++                    weight = (
++                        codes.reshape(codes.shape[0], -1, group).float()
++                        * scale.float().unsqueeze(-1)
++                        + minimum.float().unsqueeze(-1)
++                    ).reshape_as(codes).to(torch.bfloat16)
++                    yield f"{base}.weight", weight
++                elif "weight" in entry and "scale" in entry:
++                    raw = entry.pop("weight")
++                    scale = entry.pop("scale")
++                    group = raw.shape[-1] // scale.shape[-1]
++                    weight = (
++                        raw.float().reshape(raw.shape[0], -1, group)
++                        * scale.float().unsqueeze(-1)
++                    ).reshape_as(raw).to(torch.bfloat16)
++                    yield f"{base}.weight", weight
++
++                if not entry:
++                    pending.pop(base, None)
++
++            if pending:
++                missing = ", ".join(sorted(pending)[:3])
++                raise ValueError(f"incomplete MuseGlimmer vision quantization tensors: {missing}")
++
++        from .utils import StageMissingLayer
++
+         loader = AutoWeightsLoader(self)
+-        return loader.load_weights(weights, mapper=self.hf_to_vllm_mapper)
++        if isinstance(self.vision_encoder, StageMissingLayer):
++            # Skip packed vision tensors before either dequantizer or the
++            # quantization mapper can process them on a rank without a tower.
++            text_weights = (
++                (name, tensor)
++                for name, tensor in weights
++                if not name.startswith("model.vision_tower.layers.")
++            )
++            return loader.load_weights(text_weights, mapper=self.hf_to_vllm_mapper)
++        if self.quant_config is not None and self.quant_config.get_name() == "modelopt_mixed":
++            from .muse_nvfp4 import unpack_vision_weights
++
++            return loader.load_weights(unpack_vision_weights(weights), mapper=self.hf_to_vllm_mapper)
++        return loader.load_weights(dequantized_weights(), mapper=self.hf_to_vllm_mapper)
+ 
+     def get_mm_mapping(self) -> MultiModelKeys:
+         """Get the module prefix in multimodal models"""
+diff -ruN a/vllm/model_executor/models/muse_nvfp4.py b/vllm/model_executor/models/muse_nvfp4.py
+--- a/vllm/model_executor/models/muse_nvfp4.py	1970-01-01 00:00:00.000000000 +0000
++++ b/vllm/model_executor/models/muse_nvfp4.py	2026-12-30 12:36:19.094575417 +0000
+@@ -0,0 +1,109 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""ModelOpt Muse Glimmer embeddings and vision weights on SM75.
++
++The packed embedding layout follows finty1k0's TP2 implementation in
++weicj/vLLM-2080Ti-Definitive#318. Decode only the requested vocabulary rows.
++"""
++
++from collections.abc import Iterable, Iterator
++
++import torch
++
++from vllm.model_executor.layers.quantization.base_config import QuantizeMethodBase
++from vllm.model_executor.layers.quantization.utils.mxfp8_utils import (
++    dequant_mxfp8_to_bf16,
++)
++from vllm.model_executor.utils import set_weight_attrs
++from vllm.triton_utils import tl, triton
++
++
++@triton.jit
++def _lookup(ids, weights, scales, global_scale, out,
++            WIDTH: tl.constexpr, BLOCK: tl.constexpr):
++    row = tl.program_id(0)
++    token = tl.load(ids + row).to(tl.int64)
++    cols = tl.program_id(1) * BLOCK + tl.arange(0, BLOCK)
++    mask = cols < WIDTH
++    packed = tl.load(weights + token * (WIDTH // 2) + cols // 2, mask, 0)
++    code = ((packed >> (4 * (cols % 2))) & 15).to(tl.uint16)
++    # Map E2M1 to the sign and low exponent bits of FP16.
++    bits = ((code & 8) << 12) | ((code & 7) << 9)
++    values = bits.to(tl.uint16).to(tl.float16, bitcast=True).to(tl.float32)
++    raw = tl.load(scales + token * (WIDTH // 16) + cols // 16, mask, 0)
++    # E4M3 block scales are non-negative. SM75 lacks a native FP8 cast.
++    scale = ((raw.to(tl.uint16) + 64) << 7).to(tl.uint16).to(tl.float16, bitcast=True)
++    factors = tl.where(raw < 8, raw.to(tl.float32) / 512, scale.to(tl.float32))
++    values = values * 16384.0 * factors * tl.load(global_scale)
++    tl.store(out + row * WIDTH + cols, values, mask)
++
++
++class PackedMuseEmbedding(QuantizeMethodBase):
++    def create_weights(
++        self, layer, input_size_per_partition, output_partition_sizes,
++        input_size, output_size, params_dtype, weight_loader,
++    ):
++        rows = sum(output_partition_sizes)
++        width = input_size_per_partition
++        if width % 16:
++            raise ValueError("Muse NVFP4 embeddings require 16-element groups")
++        for name, dtype, shape in (
++            ("weight", torch.uint8, (rows, width // 2)),
++            ("weight_scale", torch.float8_e4m3fn, (rows, width // 16)),
++            ("weight_scale_2", torch.float32, (1,)),
++        ):
++            param = torch.nn.Parameter(torch.empty(shape, dtype=dtype), requires_grad=False)
++            attrs = {"weight_loader": weight_loader}
++            if len(shape) == 2:
++                attrs.update(output_dim=0, input_dim=1)
++            set_weight_attrs(param, attrs)
++            layer.register_parameter(name, param)
++
++    def embedding(self, layer, input_):
++        width = layer.weight.shape[1] * 2
++        out = torch.empty((*input_.shape, width), dtype=layer.params_dtype, device=input_.device)
++        if input_.numel():
++            _lookup[(input_.numel(), triton.cdiv(width, 512))](
++                input_.contiguous(), layer.weight, layer.weight_scale.view(torch.uint8),
++                layer.weight_scale_2, out, width, 512,
++            )
++        return out
++
++    def apply(self, layer, x, bias=None):
++        raise NotImplementedError("PackedMuseEmbedding only supports embedding lookup")
++
++
++def unpack_vision_weights(
++    weights: Iterable[tuple[str, torch.Tensor]],
++) -> Iterator[tuple[str, torch.Tensor]]:
++    """Feed the FP16 vision tower one dequantized MXFP8 or NVFP4 matrix at a time."""
++    pending: dict[str, dict[str, torch.Tensor]] = {}
++    for name, tensor in weights:
++        base, _, field = name.rpartition(".")
++        if not name.startswith("model.vision_tower.layers.") or field not in (
++            "weight", "weight_scale_inv", "weight_scale", "weight_scale_2"
++        ) or (field == "weight" and tensor.dtype not in (torch.uint8, torch.float8_e4m3fn)):
++            yield name, tensor
++            continue
++        parts = pending.setdefault(base, {})
++        parts[field] = tensor
++        if "weight" not in parts:
++            continue
++        weight = parts["weight"]
++        if "weight_scale_inv" in parts:
++            result = dequant_mxfp8_to_bf16(weight, parts["weight_scale_inv"])
++        elif "weight_scale" in parts and "weight_scale_2" in parts:
++            from vllm.model_executor.layers.quantization.utils.nvfp4_emulation_utils import (
++                dequantize_to_dtype,
++            )
++
++            result = dequantize_to_dtype(
++                weight.cpu(), parts["weight_scale"].cpu(), parts["weight_scale_2"].cpu(),
++                torch.bfloat16, swizzle=False,
++            )
++        else:
++            continue
++        del pending[base]
++        yield f"{base}.weight", result
++    if pending:
++        raise ValueError(f"Incomplete Muse NVFP4 vision tensors for {next(iter(pending))}")
+diff -ruN a/vllm/model_executor/models/qwen3_dflash.py b/vllm/model_executor/models/qwen3_dflash.py
+--- a/vllm/model_executor/models/qwen3_dflash.py	2026-12-30 12:24:33.314453499 +0000
++++ b/vllm/model_executor/models/qwen3_dflash.py	2026-12-30 12:36:19.221613352 +0000
+@@ -357,6 +357,7 @@
+             query_pre_quantized=query_pre_quantized,
+         )
+         self.causal = causal
++        self.output_input_scale = 1.0
+         if current_platform.is_rocm():
+             from vllm.platforms.rocm import on_gfx1x
+             from vllm.v1.attention.backends.rocm_segmented_attn import (
+@@ -441,6 +442,8 @@
+         if self.v_scale is not None:
+             v = v * self.v_scale
+         attn_output = self.attn(q, k, v)
++        if self.output_input_scale != 1.0:
++            attn_output = attn_output / self.output_input_scale
+         output, _ = self.o_proj(attn_output)
+         return output
+ 
+@@ -533,6 +536,20 @@
+         return hidden_states, residual
+ 
+ 
++def _share_target_vocab(vllm_config: VllmConfig, draft) -> bool:
++    # This assistant has no independent vocabulary tensors. The DFlash loader
++    # binds the target modules after loading the draft checkpoint.
++    return (
++        vllm_config.model_config.hf_config.model_type == "muse_glimmer"
++        and vllm_config.model_config.quantization == "modelopt_mixed"
++        and getattr(draft, "dflash_config", {}).get("target_layer_ids")
++        == [1, 13, 25, 37, 49]
++        and not getattr(draft, "has_own_embed_tokens", False)
++        and not getattr(draft, "has_own_lm_head", False)
++        and draft.vocab_size == vllm_config.model_config.get_vocab_size()
++    )
++
++
+ @support_torch_compile
+ class DFlashQwen3Model(nn.Module):
+     decoder_layer_cls = DFlashQwen3DecoderLayer
+@@ -581,6 +598,13 @@
+         self.config = speculative_config.draft_model_config.hf_config
+         self.vocab_size = self.config.vocab_size
+         self.quant_config = get_draft_quant_config(vllm_config)
++        if self.quant_config is not None and self.quant_config.get_name() == "fractional_q4":
++            self.hf_to_vllm_mapper = self.hf_to_vllm_mapper | WeightsMapper(
++                orig_to_new_substr={
++                    ".weight_packed": ".weight",
++                    ".weight_offset": ".zero_point",
++                },
++            )
+         if self.quant_config is not None and self.quant_config_mapper is not None:
+             self.quant_config.apply_vllm_mapper(self.quant_config_mapper)
+         map_draft_quant_config(
+@@ -601,11 +625,14 @@
+ 
+         current_vllm_config = get_current_vllm_config()
+ 
+-        self.embed_tokens = VocabParallelEmbedding(
+-            self.config.vocab_size,
+-            self.config.hidden_size,
+-            prefix=maybe_prefix(prefix, "embed_tokens"),
+-        )
++        if _share_target_vocab(vllm_config, self.config):
++            self.embed_tokens = None
++        else:
++            self.embed_tokens = VocabParallelEmbedding(
++                self.config.vocab_size,
++                self.config.hidden_size,
++                prefix=maybe_prefix(prefix, "embed_tokens"),
++            )
+ 
+         # Masked query slots are fed to the draft as `mask_token_id`. Most DFlash
+         # checkpoints will have the mask embedding in the vocabulary embedding table
+@@ -620,6 +647,7 @@
+             requires_grad=False,
+         )
+         self.has_separate_mask_embedding = False
++        self.target_embed_norm: nn.Module | None = None
+ 
+         self.layers = nn.ModuleList(
+             [
+@@ -661,7 +689,10 @@
+ 
+     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
+         # A shared target embedding may be wider (Ergo embeds in fp32).
+-        embeds = self.embed_tokens(input_ids).to(self.mask_embedding.dtype)
++        embeds = self.embed_tokens(input_ids)
++        if self.target_embed_norm is not None:
++            embeds = self.target_embed_norm(embeds)
++        embeds = embeds.to(self.mask_embedding.dtype)
+         if self.has_separate_mask_embedding and self.mask_token_id is not None:
+             # Replace masked slots with the dedicated mask embedding.
+             is_mask = (input_ids == self.mask_token_id).unsqueeze(-1)
+@@ -1057,16 +1088,19 @@
+         )
+ 
+         logit_scale = getattr(self.config, "logit_scale", 1.0)
+-        self.lm_head = ParallelLMHead(
+-            self.config.draft_vocab_size,
+-            self.config.hidden_size,
+-            quant_config=(
+-                get_draft_quant_config(vllm_config)
+-                if getattr(self.config, "has_own_lm_head", False)
+-                else None
+-            ),
+-            prefix=maybe_prefix(prefix, "lm_head"),
+-        )
++        if _share_target_vocab(vllm_config, self.config):
++            self.lm_head = None
++        else:
++            self.lm_head = ParallelLMHead(
++                self.config.draft_vocab_size,
++                self.config.hidden_size,
++                quant_config=(
++                    get_draft_quant_config(vllm_config)
++                    if getattr(self.config, "has_own_lm_head", False)
++                    else None
++                ),
++                prefix=maybe_prefix(prefix, "lm_head"),
++            )
+         self.logits_processor = LogitsProcessor(
+             self.config.draft_vocab_size, scale=logit_scale
+         )
+diff -ruN a/vllm/model_executor/models/qwen3_dflash2.py b/vllm/model_executor/models/qwen3_dflash2.py
+--- a/vllm/model_executor/models/qwen3_dflash2.py	2026-12-30 12:24:33.314453499 +0000
++++ b/vllm/model_executor/models/qwen3_dflash2.py	2026-12-30 12:36:19.222227498 +0000
+@@ -9,12 +9,22 @@
+ from vllm.compilation.decorators import support_torch_compile
+ from vllm.config import CacheConfig, VllmConfig
+ from vllm.model_executor.layers.linear import ReplicatedLinear
++from vllm.logger import init_logger
+ from vllm.model_executor.layers.logits_processor import LogitsProcessor
+ from vllm.model_executor.layers.quantization.base_config import QuantizationConfig
+ from vllm.triton_utils import tl, triton
+ from vllm.utils.torch_utils import direct_register_custom_op
+ from vllm.v1.worker.gpu.spec_decode.dflash2.config import DFlash2SpeculatorConfig
+ 
++from .dflash2_sm75 import (
++    Sm75DFlash2MLP,
++    Sm75DFlash2ResidualNorm,
++    _block_size,
++    _num_warps,
++    _sm75_residual_norm,
++    dflash2_sm75_residual_gain,
++    should_enable_dflash2_sm75,
++)
+ from .qwen3_dflash import (
+     DFlashQwen3DecoderLayer,
+     DFlashQwen3ForCausalLM,
+@@ -22,6 +32,43 @@
+ )
+ from .utils import maybe_prefix
+ 
++logger = init_logger(__name__)
++
++
++class WideResidualNorm(Sm75DFlash2ResidualNorm):
++    """RMSNorm over an FP32 residual, for quantized BF16-trained drafts in FP16.
++
++    The SM75 transport needs an unquantized down projection, so quantized drafts
++    kept an FP16 residual. The last MLP convolution of the Muse-Glimmer 1.5 NVFP4
++    draft exceeds 65504, which turned the draft logits into NaN.
++    """
++
++    def forward(
++        self, x: torch.Tensor, residual: torch.Tensor | None = None
++    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
++        source = x.contiguous()
++        state = residual.contiguous() if residual is not None else source
++        output = torch.empty_like(source, dtype=self.weight.dtype)
++        next_state = (
++            torch.empty_like(source, dtype=torch.float32)
++            if residual is not None
++            else output
++        )
++        _sm75_residual_norm[(source.numel() // self.hidden_size,)](
++            output,
++            next_state,
++            source,
++            state,
++            self.weight,
++            hidden_size=self.hidden_size,
++            epsilon=self.variance_epsilon,
++            residual_gain=1.0,
++            WRITES_STATE=residual is not None,
++            BLOCK=_block_size(self.hidden_size),
++            num_warps=_num_warps(self.hidden_size),
++        )
++        return output if residual is None else (output, next_state)
++
+ 
+ @triton.jit
+ def _dflash2_grouped_conv_kernel(
+@@ -85,10 +132,10 @@
+     base: torch.Tensor,
+     block_size: int,
+     group_size: int,
++    output_fp32: bool,
+ ) -> torch.Tensor:
+-    """DFlash2 grouped convolution adapted from LightSeek TokenSpeed PR #1399."""
+     num_rows, num_channels = x.shape
+-    output = torch.empty_like(x)
++    output = torch.empty_like(x, dtype=torch.float32 if output_fp32 else x.dtype)
+     if num_rows == 0:
+         return output
+ 
+@@ -120,8 +167,9 @@
+     base: torch.Tensor,
+     block_size: int,
+     group_size: int,
++    output_fp32: bool,
+ ) -> torch.Tensor:
+-    return torch.empty_like(x)
++    return torch.empty_like(x, dtype=torch.float32 if output_fp32 else x.dtype)
+ 
+ 
+ direct_register_custom_op(
+@@ -138,8 +186,11 @@
+     base: torch.Tensor,
+     block_size: int,
+     group_size: int,
++    output_fp32: bool,
+ ) -> torch.Tensor:
+-    return torch.ops.vllm.dflash2_grouped_conv(x, delta, base, block_size, group_size)
++    return torch.ops.vllm.dflash2_grouped_conv(
++        x, delta, base, block_size, group_size, output_fp32
++    )
+ 
+ 
+ def _grouped_conv(
+@@ -150,12 +201,33 @@
+     num_groups: int,
+     group_size: int,
+     taps: int,
++    output_dtype: torch.dtype | None = None,
+ ) -> torch.Tensor:
++    if output_dtype is None:
++        output_dtype = hidden_states.dtype
+     if hidden_states.is_cuda:
+-        return dflash2_grouped_conv(hidden_states, delta, base, block_size, group_size)
+-
+-    blocks = hidden_states.unflatten(-1, (num_groups, group_size))
+-    coefficients = base.view(1, taps, num_groups, group_size) + delta.unsqueeze(-1)
++        if output_dtype not in (hidden_states.dtype, torch.float32):
++            raise ValueError(
++                "DFlash2 CUDA grouped convolution only supports input or FP32 output."
++            )
++        return dflash2_grouped_conv(
++            hidden_states,
++            delta,
++            base,
++            block_size,
++            group_size,
++            output_dtype is torch.float32,
++        )
++    compute_dtype = (
++        torch.float32
++        if output_dtype is torch.float32 and hidden_states.dtype is torch.float16
++        else hidden_states.dtype
++    )
++    blocks = hidden_states.to(compute_dtype).unflatten(-1, (num_groups, group_size))
++    coefficients = (
++        base.to(compute_dtype).view(1, taps, num_groups, group_size)
++        + delta.to(compute_dtype).unsqueeze(-1)
++    )
+     output = coefficients[:, 0] * blocks
+     position = torch.arange(hidden_states.shape[0], device=hidden_states.device)
+     if block_size & (block_size - 1) == 0:
+@@ -165,7 +237,7 @@
+     for tap in range(1, taps):
+         shifted = F.pad(blocks[:-tap], (0, 0, 0, 0, tap, 0))
+         output += coefficients[:, tap] * shifted * (position >= tap).view(-1, 1, 1)
+-    return output.flatten(-2)
++    return output.flatten(-2).to(output_dtype)
+ 
+ 
+ class DFlashGroupedConv(nn.Module):
+@@ -203,7 +275,11 @@
+         )
+ 
+     def _convolve(
+-        self, hidden_states: torch.Tensor, delta: torch.Tensor, side: int
++        self,
++        hidden_states: torch.Tensor,
++        delta: torch.Tensor,
++        side: int,
++        output_dtype: torch.dtype | None = None,
+     ) -> torch.Tensor:
+         return _grouped_conv(
+             hidden_states,
+@@ -213,6 +289,7 @@
+             self.num_groups,
+             self.group_size,
+             self.taps,
++            output_dtype,
+         )
+ 
+     def prepare(self, hidden_states: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+@@ -222,9 +299,12 @@
+         return self._convolve(hidden_states, coefficients[:, 0], 0), coefficients[:, 1]
+ 
+     def finish(
+-        self, hidden_states: torch.Tensor, coefficients: torch.Tensor
++        self,
++        hidden_states: torch.Tensor,
++        coefficients: torch.Tensor,
++        output_dtype: torch.dtype | None = None,
+     ) -> torch.Tensor:
+-        return self._convolve(hidden_states, coefficients, 1)
++        return self._convolve(hidden_states, coefficients, 1, output_dtype)
+ 
+ 
+ class DFlash2Qwen3DecoderLayer(DFlashQwen3DecoderLayer):
+@@ -246,6 +326,26 @@
+             quant_config=quant_config,
+             prefix=prefix,
+         )
++        self.use_sm75_transport = quant_config is None and should_enable_dflash2_sm75(
++            config, vllm_config.model_config.dtype
++        )
++        if self.use_sm75_transport:
++            runtime_dtype = vllm_config.model_config.dtype
++            self.self_attn.output_input_scale = dflash2_sm75_residual_gain()
++            self.input_layernorm = Sm75DFlash2ResidualNorm(
++                config.hidden_size, config.rms_norm_eps, runtime_dtype
++            )
++            self.post_attention_layernorm = Sm75DFlash2ResidualNorm(
++                config.hidden_size, config.rms_norm_eps, runtime_dtype
++            )
++            self.mlp = Sm75DFlash2MLP(self.mlp)
++        self.use_wide_residual = quant_config is not None and should_enable_dflash2_sm75(
++            config, vllm_config.model_config.dtype
++        )
++        if self.use_wide_residual:
++            norm_args = (config.hidden_size, config.rms_norm_eps, vllm_config.model_config.dtype)
++            self.input_layernorm = WideResidualNorm(*norm_args)
++            self.post_attention_layernorm = WideResidualNorm(*norm_args)
+         from vllm.v1.worker.gpu.spec_decode.dflash.config import (
+             DFlashSpeculatorConfig,
+         )
+@@ -284,12 +384,18 @@
+ 
+         hidden_states, coefficients = self.attention_conv.prepare(hidden_states)
+         hidden_states = self.self_attn(positions=positions, hidden_states=hidden_states)
+-        hidden_states = self.attention_conv.finish(hidden_states, coefficients)
++        wide = self.use_sm75_transport or self.use_wide_residual
++        residual_dtype = torch.float32 if wide else None
++        hidden_states = self.attention_conv.finish(
++            hidden_states, coefficients, residual_dtype
++        )
+ 
+         hidden_states, residual = self.post_attention_layernorm(hidden_states, residual)
+         hidden_states, coefficients = self.mlp_conv.prepare(hidden_states)
+         hidden_states = self.mlp(hidden_states)
+-        hidden_states = self.mlp_conv.finish(hidden_states, coefficients)
++        hidden_states = self.mlp_conv.finish(
++            hidden_states, coefficients, residual_dtype
++        )
+         return hidden_states, residual
+ 
+ 
+@@ -527,6 +633,22 @@
+             start_layer_id=start_layer_id,
+             prefix=prefix,
+         )
++        if self.layers and self.layers[0].use_sm75_transport:
++            runtime_dtype = vllm_config.model_config.dtype
++            self.hidden_norm = Sm75DFlash2ResidualNorm(
++                self.config.hidden_size, self.config.rms_norm_eps, runtime_dtype
++            )
++            self.norm = Sm75DFlash2ResidualNorm(
++                self.config.hidden_size, self.config.rms_norm_eps, runtime_dtype
++            )
++            logger.info("Enabled native DFlash2 BF16 transport for SM75.")
++        elif self.layers and self.layers[0].use_wide_residual:
++            self.norm = WideResidualNorm(
++                self.config.hidden_size,
++                self.config.rms_norm_eps,
++                vllm_config.model_config.dtype,
++            )
++            logger.info("DFlash2 draft keeps its residual in FP32.")
+         draft_config = self.config.dflash_config
+         self.input_embedding_scale = float(
+             draft_config.get("input_embedding_scale", 1.0)
+@@ -546,6 +668,19 @@
+         return super().embed_input_ids(input_ids) * self.input_embedding_scale
+ 
+ 
++    def _normalize_context_states(self, context_states: torch.Tensor) -> torch.Tensor:
++        if self.layers and self.layers[0].use_sm75_transport:
++            return self.hidden_norm(context_states)
++        return super()._normalize_context_states(context_states)
++
++    def initialize_sm75_transport(self) -> None:
++        """Finish SM75 scale setup once row-parallel weights have loaded."""
++        for layer in self.layers:
++            if layer.use_sm75_transport:
++                assert isinstance(layer.mlp, Sm75DFlash2MLP)
++                layer.mlp.initialize_down_projection_bound()
++
++
+ class DFlash2Qwen3ForCausalLM(DFlashQwen3ForCausalLM):
+     # The speculator this is a draft model of (see SpeculativeDraftModel).
+     speculator_config_class = DFlash2SpeculatorConfig
+@@ -570,3 +705,7 @@
+         return self.candidate_logits_processor.get_top_k_tokens(
+             self.lm_head, hidden_states, self.model.candidate_selector.top_k
+         )
++
++    def process_weights_after_loading(self) -> None:
++        super().process_weights_after_loading()
++        self.model.initialize_sm75_transport()
+diff -ruN a/vllm/reasoning/muse_reasoning_parser.py b/vllm/reasoning/muse_reasoning_parser.py
+--- a/vllm/reasoning/muse_reasoning_parser.py	2026-12-30 12:24:33.776440998 +0000
++++ b/vllm/reasoning/muse_reasoning_parser.py	2026-12-30 13:22:31.362710437 +0000
+@@ -192,6 +192,13 @@
+     def is_reasoning_end_streaming(
+         self, input_ids: Sequence[int], delta_ids: Iterable[int]
+     ) -> bool:
++        size = len(input_ids)
++        tail = [input_ids[i] for i in range(max(0, size - 64), size)]
++        try:
++            if "<atem:" not in self.model_tokenizer.decode(tail):
++                return False
++        except Exception:
++            return False
+         return self.is_reasoning_end(list(input_ids))
+ 
+     def extract_content_ids(self, input_ids: list[int]) -> list[int]:
+diff -ruN a/vllm/utils/torch_utils.py b/vllm/utils/torch_utils.py
+--- a/vllm/utils/torch_utils.py	2026-12-30 12:24:35.053406445 +0000
++++ b/vllm/utils/torch_utils.py	2026-12-30 12:36:19.155108029 +0000
+@@ -49,6 +49,7 @@
+     "fp8_e5m2": torch.uint8,
+     "int8": torch.int8,
+     "int4_per_token_head": torch.uint8,
++    "int4_group32": torch.uint8,
+     "int8_per_token_head": torch.int8,
+     "fp8_per_token_head": torch.uint8,
+     "fp8_inc": torch.float8_e4m3fn,
+diff -ruN a/vllm/v1/attention/backends/flashinfer.py b/vllm/v1/attention/backends/flashinfer.py
+--- a/vllm/v1/attention/backends/flashinfer.py	2026-12-30 12:24:35.057406336 +0000
++++ b/vllm/v1/attention/backends/flashinfer.py	2026-12-30 12:36:19.184770044 +0000
+@@ -163,6 +163,8 @@
+ 
+ 
+ def _nvfp4_kv_on_fa2() -> bool:
++    if envs.VLLM_MUSE_NVFP4_FLASHINFER and current_platform.is_device_capability(75):
++        return True
+     return any(current_platform.is_device_capability_family(f) for f in (80, 90, 120))
+ 
+ 
+@@ -877,12 +879,9 @@
+ 
+     @classmethod
+     def supports_compute_capability(cls, capability: DeviceCapability) -> bool:
+-        # FlashInfer supports SM75+, but is currently broken on SM75 (Turing):
+-        # https://github.com/flashinfer-ai/flashinfer/issues/3620 (fix:
+-        # https://github.com/flashinfer-ai/flashinfer/pull/3621). Temporarily
+-        # raise the floor to SM80 so it is not auto-selected on SM75 until
+-        # that fix lands; revert to DeviceCapability(7, 5) once it does.
+-        return capability >= DeviceCapability(8, 0) and capability <= DeviceCapability(
++        # SM75 uses the FlashInfer FA2 path with FP16 queries, including
++        # for the fork's FP8 KV cache profiles.
++        return capability >= DeviceCapability(7, 5) and capability <= DeviceCapability(
+             12, 1
+         )
+ 
+@@ -2437,6 +2436,26 @@
+             self._plan_copied.record()
+         return attn_metadata
+ 
++    def build_for_cudagraph_capture(
++        self, common_attn_metadata: CommonAttentionMetadata
++    ) -> FlashInferMetadata:
++        if (
++            (self.nvfp4_fa2 or self.use_fa2_native_decode and self.cache_dtype.startswith("fp8"))
++            and current_platform.is_device_capability(75)
++            and common_attn_metadata.max_query_len > 1
++        ):
++            # A Triton group can reduce the shared dummy KV lengths to one.
++            # FA2 needs a valid dummy KV row for every verification query.
++            query_lens = common_attn_metadata.query_start_loc.diff()
++            common_attn_metadata = common_attn_metadata.replace(
++                seq_lens=torch.maximum(common_attn_metadata.seq_lens, query_lens),
++                max_seq_len=max(
++                    common_attn_metadata.max_seq_len,
++                    common_attn_metadata.max_query_len,
++                ),
++            )
++        return super().build_for_cudagraph_capture(common_attn_metadata)
++
+     def update_draft_decode_metadata(self, _metadata: FlashInferMetadata) -> None:
+         pass
+ 
+diff -ruN a/vllm/v1/attention/backends/triton_attn.py b/vllm/v1/attention/backends/triton_attn.py
+--- a/vllm/v1/attention/backends/triton_attn.py	2026-12-30 12:24:35.061406228 +0000
++++ b/vllm/v1/attention/backends/triton_attn.py	2026-12-30 12:40:12.606606002 +0000
+@@ -3,7 +3,7 @@
+ """High-Performance Triton-only Attention layer."""
+ 
+ from dataclasses import dataclass, replace
+-from typing import ClassVar
++from typing import TYPE_CHECKING, ClassVar
+ 
+ import torch
+ 
+@@ -19,7 +19,7 @@
+ from vllm.platforms import current_platform
+ from vllm.platforms.interface import DeviceCapability
+ from vllm.utils.math_utils import cdiv, next_power_of_2
+-from vllm.utils.torch_utils import get_dtype_size
++from vllm.utils.torch_utils import get_dtype_size, nvfp4_kv_cache_full_dim
+ from vllm.v1.attention.backend import (
+     AttentionBackend,
+     AttentionCGSupport,
+@@ -51,6 +51,10 @@
+     is_quantized_kv_cache,
+ )
+ 
++if TYPE_CHECKING:
++    from vllm.v1.attention.ops.int4_fi_prefill import Int4FlashInferPrefill
++
++
+ logger = init_logger(__name__)
+ 
+ 
+@@ -90,6 +94,8 @@
+     mm_prefix_range_tensor: torch.Tensor | None = None
+     rswa_prefix_lens: torch.Tensor | None = None
+     rswa_window: int | None = None
++    staged_int4_prefill: "Int4FlashInferPrefill | None" = None
++    int4_mma_scratch: tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None = None
+ 
+ 
+ class TritonAttentionMetadataBuilder(AttentionMetadataBuilder[TritonAttentionMetadata]):
+@@ -115,6 +121,29 @@
+         ) or model_config.get_num_attention_heads(vllm_config.parallel_config)
+         self.num_heads_kv = kv_cache_spec.num_kv_heads
+         self.headdim = kv_cache_spec.head_size
++        parallel = vllm_config.parallel_config
++        scheduler = vllm_config.scheduler_config
++        kv_bytes = vllm_config.cache_config.kv_cache_memory_bytes or 0
++        # Keep room outside the persistent KV pool for the staging buffers.
++        max_kv_bytes = (2048 if scheduler.max_num_seqs == 1 else 1792) << 20
++        self.use_staged_int4_prefill = (
++            kv_cache_spec.kv_quant_mode == KVQuantMode.INT4_GROUP32
++            and current_platform.is_device_capability(75)
++            and model_config.hf_config.model_type == "muse_glimmer"
++            and model_config.dtype == torch.float16
++            and self.headdim == 128
++            and self.num_heads_kv == 1
++            and scheduler.max_num_seqs <= 2
++            and scheduler.max_num_batched_tokens <= 1024
++            and kv_bytes <= max_kv_bytes
++            and parallel.tensor_parallel_size == 2
++            and parallel.pipeline_parallel_size == 1
++            and parallel.decode_context_parallel_size == 1
++            and parallel.prefill_context_parallel_size == 1
++            and vllm_config.compilation_config.cudagraph_mode
++            in (CUDAGraphMode.NONE, CUDAGraphMode.FULL_DECODE_ONLY)
++        )
++        self.staged_int4_prefill: Int4FlashInferPrefill | None = None
+ 
+         # Check if CUDA Graphs are enabled for decode
+         self.decode_cudagraph_enabled = (
+@@ -216,6 +245,21 @@
+             dtype=torch.float32,
+             device=device,
+         )
++        self.int4_mma_scratch = None
++        num_q_per_kv = self.num_heads_q // self.num_heads_kv
++        if (
++            kv_cache_spec.kv_quant_mode == KVQuantMode.INT4_GROUP32
++            and current_platform.is_device_capability(75)
++            and self.headdim == 128
++            and 1 <= num_q_per_kv <= 16
++            and max_query_len_3d <= 8
++            and max_query_len_3d * num_q_per_kv <= 128
++        ):
++            from vllm.v1.attention.ops.int4_g32_gqa_mma import alloc_scratch
++
++            self.int4_mma_scratch = alloc_scratch(
++                max_num_tokens_3d, self.num_heads_q, device
++            )
+         self.rswa_window = model_config.rswa_window
+         # R-SWA restages prefix lengths in build(), which the no-op
+         # update_draft_decode_metadata() does not refresh.
+@@ -303,6 +347,35 @@
+             attn_metadata.rswa_prefix_lens = persistent_prefix_lens
+             attn_metadata.rswa_window = self.rswa_window
+ 
++        if (
++            self.use_staged_int4_prefill
++            and max_query_len >= 128
++            and common_attn_metadata.causal is True
++            and attn_metadata.mm_prefix_range_tensor is None
++            and attn_metadata.rswa_prefix_lens is None
++        ):
++            from vllm.v1.attention.ops.int4_fi_prefill import Int4FlashInferPrefill
++
++            if self.staged_int4_prefill is None:
++                self.staged_int4_prefill = Int4FlashInferPrefill(
++                    self.device, self.block_size, self.num_heads_q,
++                    self.num_heads_kv, self.headdim, self.headdim**-0.5,
++                )
++            if self.staged_int4_prefill.plan(common_attn_metadata):
++                attn_metadata.staged_int4_prefill = self.staged_int4_prefill
++
++        if (
++            self.int4_mma_scratch is not None
++            and common_attn_metadata.causal is True
++            and attn_metadata.mm_prefix_range_tensor is None
++            and attn_metadata.rswa_prefix_lens is None
++            and max_query_len <= 8
++            and max_query_len * (self.num_heads_q // self.num_heads_kv) <= 128
++            and num_actual_tokens <= self.int4_mma_scratch[0].shape[0]
++            and num_reqs <= self.seq_threshold_3D
++        ):
++            attn_metadata.int4_mma_scratch = self.int4_mma_scratch
++
+         return attn_metadata
+ 
+     def update_draft_decode_metadata(self, _metadata: TritonAttentionMetadata) -> None:
+@@ -315,6 +388,19 @@
+         """Per-token-head modes pack inline fp32 scales after each head's
+         data, so the content is (data + one scale) per K/V side."""
+         mode = spec.kv_quant_mode
++        if mode == KVQuantMode.INT4_GROUP32:
++            from vllm.v1.attention.ops.int4_group32 import int4_group32_row_bytes
++
++            return replace(
++                spec,
++                state_content_bytes=int4_group32_row_bytes(spec.head_size)
++                + int4_group32_row_bytes(spec.head_size_v),
++            )
++        if mode == KVQuantMode.NVFP4:
++            return replace(
++                spec,
++                state_content_bytes=2 * nvfp4_kv_cache_full_dim(spec.head_size),
++            )
+         if spec.state_content_bytes is not None or not mode.is_per_token_head:
+             return spec
+         hs_k, hs_v = spec.head_size, spec.head_size_v
+@@ -337,10 +423,25 @@
+         "fp8_e4m3",
+         "fp8_e5m2",
+         "int4_per_token_head",
++        "int4_group32",
++        "nvfp4",
+         "int8_per_token_head",
+         "fp8_per_token_head",
+     ]
+ 
++    @classmethod
++    def supports_combination(
++        cls, head_size, dtype, kv_cache_dtype, block_size, use_mla,
++        has_sink, use_sparse, use_mm_prefix, device_capability,
++    ):
++        if kv_cache_dtype == "nvfp4" and (
++            device_capability != DeviceCapability(7, 5)
++            or dtype != torch.float16
++            or head_size != 128
++        ):
++            return "Triton NVFP4 KV requires SM75, FP16 queries and 128-wide heads"
++        return None
++
+     @staticmethod
+     def get_supported_kernel_block_sizes(kv_cache_spec=None) -> list[int | MultipleOf]:
+         return [MultipleOf(16)]
+@@ -568,6 +669,8 @@
+ 
+         self._kv_quant_mode = get_kv_quant_mode(kv_cache_dtype)
+         self._is_per_token_head_quant = self._kv_quant_mode.is_per_token_head
++        if self._kv_quant_mode == KVQuantMode.NVFP4:
++            self.supports_quant_query_input = False
+         if self._kv_quant_mode == KVQuantMode.INT4_PER_TOKEN_HEAD:
+             from vllm.v1.attention.ops.int4_per_token_head import init_rht_signs
+ 
+@@ -673,6 +776,10 @@
+             k_scale_cache = self._k_scale_cache
+             v_scale_cache = self._v_scale_cache
+             q_descale = k_descale = v_descale = None
++        elif self._kv_quant_mode in (KVQuantMode.INT4_GROUP32, KVQuantMode.NVFP4):
++            key_cache, value_cache = kv_cache.transpose(1, 2).chunk(2, dim=-1)
++            k_scale_cache = v_scale_cache = None
++            q_descale = k_descale = v_descale = None
+         # FP8 per-tensor / auto path (original flow).
+         else:
+             kv_cache = kv_cache.transpose(1, 2)
+@@ -719,6 +826,59 @@
+         if mm_prefix_range_tensor is not None and not layer.use_mm_prefix:
+             mm_prefix_range_tensor = None
+ 
++        staged = attn_metadata.staged_int4_prefill
++        if (
++            staged is not None
++            and self._kv_quant_mode == KVQuantMode.INT4_GROUP32
++            and query.dtype == output.dtype == torch.float16
++            and output_scale is None
++            and self.sliding_window == (-1, -1)
++            and self.scale == staged.scale
++            and not self.logits_soft_cap
++            and self.alibi_slopes is None
++            and self.sinks is None
++            and self.chunk_lookback == -1
++        ):
++            logger.info_once("Muse INT4 KV prefill uses FlashInfer FA2.", scope="global")
++            staged.run(
++                query[:num_actual_tokens], key_cache, value_cache,
++                output[:num_actual_tokens],
++            )
++            return output
++
++        mma_scratch = attn_metadata.int4_mma_scratch
++        if (
++            mma_scratch is not None
++            and self._kv_quant_mode == KVQuantMode.INT4_GROUP32
++            and query.dtype == output.dtype == torch.float16
++            and output_scale is None
++            and self.sliding_window == (-1, -1)
++            and not self.logits_soft_cap
++            and self.alibi_slopes is None
++            and self.sinks is None
++            and self.chunk_lookback == -1
++            and self.head_size == 128
++            and query.stride(-1) == output.stride(-1) == 1
++            and key_cache.stride(-1) == value_cache.stride(-1) == 1
++        ):
++            from vllm.v1.attention.ops.int4_g32_gqa_mma import run_int4_g32_gqa_mma
++
++            logger.info_once(
++                "Muse INT4 KV decode uses SM75 CUDA MMA split-KV.", scope="global"
++            )
++            run_int4_g32_gqa_mma(
++                output[:num_actual_tokens],
++                mma_scratch,
++                query[:num_actual_tokens],
++                key_cache,
++                value_cache,
++                block_table,
++                seqused_k,
++                cu_seqlens_q,
++                self.scale,
++            )
++            return output
++
+         unified_attention(
+             q=query[:num_actual_tokens],
+             k=key_cache,
+@@ -836,6 +996,18 @@
+             # we use direct Q, K, V tensors without caching
+             return
+         # Reshape the input keys and values and store them in the cache.
++        if self._kv_quant_mode == KVQuantMode.INT4_GROUP32:
++            from vllm.v1.attention.ops.int4_group32 import store_int4_group32
++
++            key_cache, value_cache = kv_cache.transpose(1, 2).chunk(2, dim=-1)
++            store_int4_group32(key, key_cache, slot_mapping)
++            store_int4_group32(value, value_cache, slot_mapping)
++            return
++        if self._kv_quant_mode == KVQuantMode.NVFP4:
++            from vllm.v1.attention.ops.sm75_nvfp4 import store_nvfp4
++
++            store_nvfp4(key, value, kv_cache, slot_mapping)
++            return
+         if self._is_per_token_head_quant:
+             key_cache, value_cache = self._pth_key_value_caches(kv_cache)
+             k_scale_cache = self._k_scale_cache
+diff -ruN a/vllm/v1/attention/backends/turboquant_attn.py b/vllm/v1/attention/backends/turboquant_attn.py
+--- a/vllm/v1/attention/backends/turboquant_attn.py	2026-12-30 12:24:35.061406228 +0000
++++ b/vllm/v1/attention/backends/turboquant_attn.py	2026-12-30 12:36:19.114775102 +0000
+@@ -28,6 +28,7 @@
+ from vllm.config import get_current_vllm_config
+ from vllm.config.cache import CacheDType
+ from vllm.logger import init_logger
++from vllm.platforms import current_platform
+ from vllm.model_executor.layers.quantization.turboquant.centroids import (
+     get_centroids,
+ )
+@@ -158,10 +159,16 @@
+ 
+     @classmethod
+     def supported_kv_cache_layouts(cls) -> tuple[KVCacheLayout, ...]:
++        if current_platform.is_cuda() and current_platform.is_device_capability(75):
++            return (KVCacheLayout.LBNHC, KVCacheLayout.BLHNC)
+         return (KVCacheLayout.LBNHC,)
+ 
+     @staticmethod
+     def get_supported_kernel_block_sizes(kv_cache_spec=None) -> list[int | MultipleOf]:
++        if current_platform.is_cuda() and current_platform.is_device_capability(75):
++            # The Triton kernels address tokens with the actual page strides.
++            # Keep padded GDN/TurboQuant pages intact instead of splitting them.
++            return [MultipleOf(16)]
+         return [16, 32, 64, 128]
+ 
+     @classmethod
+@@ -348,11 +355,25 @@
+         self._val_data_bytes = math.ceil(head_size * cfg.effective_value_quant_bits / 8)
+ 
+         # Detect flash-attn version (FA2/3/4) for prefill paths.
+-        self.fa_version = get_flash_attn_version(head_size=head_size)
++        self.use_flashinfer_prefill = (
++            current_platform.is_cuda() and current_platform.is_device_capability(75)
++        )
++        self.fa_version = (
++            None if self.use_flashinfer_prefill else get_flash_attn_version(head_size=head_size)
++        )
+ 
+         # Fixed NUM_KV_SPLITS (grid dims must be constant for cudagraph,
+         # and benchmarks show no regression vs dynamic in eager mode).
+         vllm_config = get_current_vllm_config()
++        spec_config = vllm_config.speculative_config
++        scheduler_config = vllm_config.scheduler_config
++        self.use_flashinfer_dflash_verification = (
++            self.use_flashinfer_prefill
++            and spec_config is not None
++            and spec_config.use_dflash()
++            and scheduler_config.enable_chunked_prefill
++            and scheduler_config.max_num_batched_tokens > _CONTINUATION_DECODE_THRESHOLD
++        )
+         self.max_num_kv_splits = (
+             vllm_config.attention_config.tq_max_kv_splits_for_cuda_graph
+         )
+@@ -368,6 +389,17 @@
+         self._use_flydsl = is_flydsl_available()
+         self._soa_store = self._use_flydsl
+ 
++    def _flashinfer_prefill(
++        self, query: torch.Tensor, key: torch.Tensor, value: torch.Tensor
++    ) -> torch.Tensor:
++        # The FlashAttention extension in the upstream wheel requires SM80.
++        from flashinfer import single_prefill_with_kv_cache
++
++        return single_prefill_with_kv_cache(
++            query.contiguous(), key.contiguous(), value.contiguous(),
++            causal=True, sm_scale=self.scale, backend="fa2",
++        )
++
+     def _flash_attn_varlen(
+         self,
+         q: torch.Tensor,
+@@ -745,7 +777,11 @@
+         # Fast path: use flash_attn for first-chunk prefills (all K/V in batch).
+         # max_query_len == max_seq_len means no request has prior cached KV.
+         # Both are Python ints — no GPU sync.
+-        if _HAS_FLASH_ATTN and attn_metadata.max_query_len == attn_metadata.max_seq_len:
++        if (
++            _HAS_FLASH_ATTN
++            and not self.use_flashinfer_prefill
++            and attn_metadata.max_query_len == attn_metadata.max_seq_len
++        ):
+             return self._flash_attn_varlen(
+                 q=query,
+                 k=key,
+@@ -806,7 +842,9 @@
+ 
+             if q_len == seq_len:
+                 # First-chunk prefill: all K/V are in the current batch.
+-                if _HAS_FLASH_ATTN:
++                if self.use_flashinfer_prefill:
++                    out = self._flashinfer_prefill(q_seq, k_seq, v_seq)
++                elif _HAS_FLASH_ATTN:
+                     # Assign to slice to avoid gpu/cpu sync.
+                     self._cu_2[1:2] = q_len
+                     cu = self._cu_2
+@@ -838,7 +876,14 @@
+                 # avoid O(cached_len) full-dequant per continuation.
+                 # For large continuations, fall back to _continuation_prefill.
+                 cached_len = seq_len - q_len
+-                if q_len <= _CONTINUATION_DECODE_THRESHOLD:
++                # For long DFlash verification, dequantize the prefix once and
++                # share it across all query tokens in FlashInfer.
++                use_decode_kernel = q_len <= _CONTINUATION_DECODE_THRESHOLD and not (
++                    self.use_flashinfer_dflash_verification
++                    and q_len > 1
++                    and cached_len >= 16_384
++                )
++                if use_decode_kernel:
+                     # Fast path: treat each query as a decode request
+                     # with incremental seq_lens for causal masking.
+                     # Slice from pre-built arange (no kernel launch)
+@@ -1064,6 +1109,8 @@
+         v_full[cached_len:] = val_chunk
+ 
+         # Attention: q_len queries attending to seq_len K/V with causal mask
++        if self.use_flashinfer_prefill:
++            return self._flashinfer_prefill(query, k_full, v_full)
+         if _HAS_FLASH_ATTN:
+             # Reuse pre-allocated cu_seqlens (avoid host→device transfer)
+             if not hasattr(self, "_cu_2_q"):
+diff -ruN a/vllm/v1/attention/ops/int4_fi_prefill.py b/vllm/v1/attention/ops/int4_fi_prefill.py
+--- a/vllm/v1/attention/ops/int4_fi_prefill.py	1970-01-01 00:00:00.000000000 +0000
++++ b/vllm/v1/attention/ops/int4_fi_prefill.py	2026-12-30 12:36:19.096160189 +0000
+@@ -0,0 +1,300 @@
++# SPDX-License-Identifier: Apache-2.0
++"""Staged FlashInfer prefill over the Muse INT4 group32 cache."""
++import os
++
++import torch
++
++from vllm.triton_utils import tl, triton
++from vllm.v1.attention.ops.int4_group32 import load_int4_group32
++
++
++STAGED_PREFILL_WORKSPACE_BYTES = 64 << 20
++# Each request needs at most one plan for a causal final chunk, one for a full
++# non-causal prefix chunk and one for a partial non-causal prefix chunk. The
++# builder limits this path to at most two requests, so the pool stays bounded.
++MAX_STAGED_PREFILL_PLANS = 6
++
++
++def merge_attention_state_(acc_o, acc_lse, part_o, part_lse):
++    """Merge a partial attention state into ``(acc_o, acc_lse)`` in place.
++
++    FlashInfer returns LSE in base 2, and ``acc_o``/``acc_lse`` accumulate in
++    float32. Partial outputs may be float16. This helper is kept on plain torch
++    ops so the LSE merge can be unit tested without a GPU.
++    """
++    m = torch.maximum(acc_lse, part_lse)
++    m_safe = torch.where(torch.isfinite(m), m, torch.zeros_like(m))
++    w_acc = torch.exp2(acc_lse - m_safe)
++    w_part = torch.exp2(part_lse - m_safe)
++    denom = w_acc + w_part
++    safe_denom = torch.where(denom > 0, denom, torch.ones_like(denom))
++    w_acc = (w_acc / safe_denom).unsqueeze(-1)
++    w_part = (w_part / safe_denom).unsqueeze(-1)
++    acc_o.mul_(w_acc).add_(part_o.to(torch.float32) * w_part)
++    merged_lse = torch.where(
++        denom > 0,
++        m_safe + torch.log2(safe_denom),
++        torch.full_like(acc_lse, float("-inf")),
++    )
++    acc_lse.copy_(merged_lse)
++
++
++@triton.jit
++def _stage_pages(
++    key, value, page_ids, valid_tokens, page_offset, out_key, out_value,
++    key_bs, key_ts, key_hs, value_bs, value_ts, value_hs,
++    PAGE_SIZE: tl.constexpr, HEADS: tl.constexpr, DIM: tl.constexpr,
++    TILE_TOKENS: tl.constexpr,
++):
++    dst_page = tl.program_id(0)
++    head = tl.program_id(1)
++    token = tl.program_id(2) * TILE_TOKENS + tl.arange(0, TILE_TOKENS)
++    dim = tl.arange(0, DIM)
++    src_page = tl.load(page_ids + page_offset + dst_page).to(tl.int64)
++    populated = token[:, None] < tl.load(valid_tokens + page_offset + dst_page)
++    k = load_int4_group32(
++        key + src_page * key_bs + token[:, None] * key_ts + head * key_hs,
++        dim[None, :], populated,
++    )
++    v = load_int4_group32(
++        value + src_page * value_bs + token[:, None] * value_ts + head * value_hs,
++        dim[None, :], populated,
++    )
++    offset = ((dst_page * PAGE_SIZE + token[:, None]) * HEADS + head) * DIM
++    in_page = token[:, None] < PAGE_SIZE
++    tl.store(out_key + offset + dim[None, :], k, in_page)
++    tl.store(out_value + offset + dim[None, :], v, in_page)
++
++
++class Int4FlashInferPrefill:
++    def __init__(self, device, page_size, num_heads, num_kv_heads, head_dim, scale):
++        self.device = device
++        self.page_size = page_size
++        self.num_heads = num_heads
++        self.num_kv_heads = num_kv_heads
++        self.head_dim = head_dim
++        self.scale = scale
++        staging_mib = int(os.getenv("VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB", "32"))
++        if staging_mib < 1:
++            raise ValueError("VLLM_MUSE_INT4_FLASHINFER_STAGING_MIB must be a positive integer")
++        fp16_page_bytes = 2 * page_size * num_kv_heads * head_dim * torch.float16.itemsize
++        self.max_pages = (staging_mib << 20) // fp16_page_bytes
++        if self.max_pages < 1:
++            raise ValueError("staging budget is smaller than one FP16 KV page")
++        self.workspace = None
++        self.wrappers = []
++        self.wrapper = None
++        self.staged = None
++        self.page_ids = None
++        self.valid_tokens = None
++        self.total_pages = 0
++        self.segmented = False
++        self.request_segments = []
++        self.part_o = None
++        self.part_lse = None
++        self.acc_o = None
++        self.acc_lse = None
++
++    def _get_wrapper(self, slot):
++        if self.workspace is None:
++            self.workspace = torch.empty(
++                STAGED_PREFILL_WORKSPACE_BYTES, dtype=torch.uint8, device=self.device,
++            )
++        while len(self.wrappers) <= slot:
++            from flashinfer import BatchPrefillWithPagedKVCacheWrapper
++
++            self.wrappers.append(
++                BatchPrefillWithPagedKVCacheWrapper(self.workspace, "NHD", backend="fa2")
++            )
++        return self.wrappers[slot]
++
++    def _ensure_staged(self, pages):
++        if self.staged is None or self.staged.shape[1] < pages:
++            capacity = min(self.max_pages, triton.next_power_of_2(pages))
++            self.staged = None
++            self.staged = torch.empty(
++                (2, capacity, self.page_size, self.num_kv_heads, self.head_dim),
++                device=self.device, dtype=torch.float16,
++            )
++
++    def _ensure_merge_buffers(self, tokens):
++        if self.part_o is None or self.part_o.shape[0] < tokens:
++            self.part_o = torch.empty(
++                (tokens, self.num_heads, self.head_dim),
++                device=self.device, dtype=torch.float16,
++            )
++            self.part_lse = torch.empty(
++                (tokens, self.num_heads), device=self.device, dtype=torch.float32,
++            )
++            self.acc_o = torch.empty(
++                (tokens, self.num_heads, self.head_dim),
++                device=self.device, dtype=torch.float32,
++            )
++            self.acc_lse = torch.empty(
++                (tokens, self.num_heads), device=self.device, dtype=torch.float32,
++            )
++
++    def plan(self, metadata):
++        qo = metadata.query_start_loc_cpu
++        lengths = metadata.seq_lens_cpu_upper_bound
++        if lengths is None or metadata.is_prefilling is None:
++            return False
++        count = metadata.num_reqs
++        if count == 0 or count > 2 or not bool(metadata.is_prefilling[:count].all()):
++            return False
++        if qo.shape[0] < count + 1:
++            return False
++        qo = qo[:count + 1]
++        lengths = lengths[:count]
++        page_size = self.page_size
++        if bool((lengths <= 0).any()):
++            return False
++        num_pages = ((lengths + page_size - 1) // page_size).tolist()
++        total_pages = sum(num_pages)
++        if total_pages <= 0 or min(num_pages) <= 0:
++            return False
++
++        last = ((lengths - 1) % page_size + 1).to(torch.int32)
++        indptr = torch.tensor([0] + num_pages, dtype=torch.int32).cumsum(0, dtype=torch.int32)
++        rows = [metadata.block_table_tensor[i, :n] for i, n in enumerate(num_pages)]
++        self.page_ids = torch.cat(rows)
++        full_pages = torch.full((total_pages,), page_size, dtype=torch.int32)
++        full_pages[indptr[1:].long() - 1] = last
++        self.valid_tokens = full_pages.to(self.device)
++        self.total_pages = total_pages
++
++        if total_pages <= self.max_pages and metadata.max_seq_len <= self.max_pages * page_size:
++            self.segmented = False
++            self.request_segments = []
++            self._ensure_staged(total_pages)
++            wrapper = self._get_wrapper(0)
++            wrapper.plan(
++                qo, indptr,
++                torch.arange(total_pages, dtype=torch.int32, device=self.device),
++                last, self.num_heads, self.num_kv_heads, self.head_dim, page_size,
++                causal=True, q_data_type=torch.float16, kv_data_type=torch.float16,
++                sm_scale=self.scale,
++            )
++            self.wrapper = wrapper
++            return True
++
++        q_lens = (qo[1:] - qo[:-1]).tolist()
++        q_starts = qo[:-1].tolist()
++        q_ends = qo[1:].tolist()
++        if any(q <= 0 for q in q_lens):
++            return False
++        if q_ends[-1] != int(metadata.num_actual_tokens):
++            return False
++
++        plan_slots = {}
++        plan_specs = []
++        request_segments = []
++        max_q = 0
++        for req in range(count):
++            seq_len = int(lengths[req])
++            q_len = int(q_lens[req])
++            past = seq_len - q_len
++            pages = int(num_pages[req])
++            page_base = int(indptr[req])
++            if past < 0:
++                return False
++            raw_segments = []
++            if pages <= self.max_pages:
++                raw_segments.append((0, pages, int(last[req]), True))
++            else:
++                final_start = past // page_size
++                if final_start <= 0:
++                    return False
++                final_pages = pages - final_start
++                if final_pages > self.max_pages:
++                    return False
++                cursor = 0
++                remaining = final_start
++                while remaining > self.max_pages:
++                    raw_segments.append((cursor, self.max_pages, page_size, False))
++                    cursor += self.max_pages
++                    remaining -= self.max_pages
++                if remaining > 0:
++                    raw_segments.append((cursor, remaining, page_size, False))
++                raw_segments.append(
++                    (final_start, final_pages, int(last[req]), True)
++                )
++            segments = []
++            for page_start, page_count, last_len, causal in raw_segments:
++                key = (q_len, page_count, last_len, causal)
++                slot = plan_slots.get(key)
++                if slot is None:
++                    slot = len(plan_specs)
++                    if slot >= MAX_STAGED_PREFILL_PLANS:
++                        return False
++                    plan_slots[key] = slot
++                    plan_specs.append(key)
++                segments.append((page_base + page_start, page_count, slot))
++            request_segments.append((int(q_starts[req]), int(q_ends[req]), q_len, segments))
++            max_q = max(max_q, q_len)
++
++        max_segment_pages = 0
++        for req, (_, _, _, segments) in enumerate(request_segments):
++            for _, page_count, _ in segments:
++                max_segment_pages = max(max_segment_pages, page_count)
++        if max_segment_pages <= 0 or max_segment_pages > self.max_pages:
++            return False
++        self._ensure_staged(max_segment_pages)
++        self._ensure_merge_buffers(max_q)
++
++        for slot, (q_len, page_count, last_len, causal) in enumerate(plan_specs):
++            wrapper = self._get_wrapper(slot)
++            wrapper.plan(
++                torch.tensor([0, q_len], dtype=torch.int32),
++                torch.tensor([0, page_count], dtype=torch.int32),
++                torch.arange(page_count, dtype=torch.int32, device=self.device),
++                torch.tensor([last_len], dtype=torch.int32),
++                self.num_heads, self.num_kv_heads, self.head_dim, page_size,
++                causal=causal, q_data_type=torch.float16, kv_data_type=torch.float16,
++                sm_scale=self.scale,
++            )
++        self.segmented = True
++        self.request_segments = request_segments
++        return True
++
++    def run(self, query, key_cache, value_cache, output):
++        if not self.segmented:
++            stage_k = self.staged[0, :self.total_pages]
++            stage_v = self.staged[1, :self.total_pages]
++            _stage_pages[(self.total_pages, self.num_kv_heads, triton.cdiv(self.page_size, 8))](
++                key_cache, value_cache, self.page_ids, self.valid_tokens, 0,
++                stage_k, stage_v,
++                *key_cache.stride()[:3], *value_cache.stride()[:3],
++                self.page_size, self.num_kv_heads, self.head_dim, 8, num_warps=4,
++            )
++            self.wrapper.run(query.contiguous(), (stage_k, stage_v), out=output)
++            return
++
++        query = query.contiguous()
++        for q_start, q_end, q_len, segments in self.request_segments:
++            q_req = query[q_start:q_end]
++            part_o = self.part_o[:q_len]
++            part_lse = self.part_lse[:q_len]
++            acc_o = self.acc_o[:q_len]
++            acc_lse = self.acc_lse[:q_len]
++            first = True
++            for page_offset, page_count, slot in segments:
++                stage_k = self.staged[0, :page_count]
++                stage_v = self.staged[1, :page_count]
++                _stage_pages[(page_count, self.num_kv_heads, triton.cdiv(self.page_size, 8))](
++                    key_cache, value_cache, self.page_ids, self.valid_tokens,
++                    page_offset, stage_k, stage_v,
++                    *key_cache.stride()[:3], *value_cache.stride()[:3],
++                    self.page_size, self.num_kv_heads, self.head_dim, 8, num_warps=4,
++                )
++                self.wrappers[slot].run(
++                    q_req, (stage_k, stage_v), out=part_o, lse=part_lse,
++                    return_lse=True, lse_base="log2", lse_layout="NH",
++                )
++                if first:
++                    acc_o.copy_(part_o)
++                    acc_lse.copy_(part_lse)
++                    first = False
++                else:
++                    merge_attention_state_(acc_o, acc_lse, part_o, part_lse)
++            output[q_start:q_end].copy_(acc_o)
+diff -ruN a/vllm/v1/attention/ops/int4_g32_gqa_mma.py b/vllm/v1/attention/ops/int4_g32_gqa_mma.py
+--- a/vllm/v1/attention/ops/int4_g32_gqa_mma.py	1970-01-01 00:00:00.000000000 +0000
++++ b/vllm/v1/attention/ops/int4_g32_gqa_mma.py	2026-12-30 12:36:50.646418002 +0000
+@@ -0,0 +1,114 @@
++# SPDX-License-Identifier: Apache-2.0
++"""Fast SM75 CUDA mma.sync grouped-Q split-KV decode for INT4_GROUP32 KV cache."""
++
++from __future__ import annotations
++
++import torch
++
++from vllm.logger import init_logger
++
++logger = init_logger(__name__)
++
++MAX_MMA_Q_LEN = 8
++MAX_MMA_Q_PER_KV = 16
++MAX_MMA_ROWS = 128
++
++_ext = None
++_ext_tried = False
++
++
++def default_segments(device: torch.device) -> int:
++    """One full wave across SMs, capped to keep split-K reduction scratch small."""
++    props = torch.cuda.get_device_properties(device)
++    return max(16, min(68, int(props.multi_processor_count)))
++
++
++def get_ext():
++    global _ext, _ext_tried
++    if _ext_tried:
++        return _ext
++    _ext_tried = True
++    try:
++        from vllm.v1.attention.ops import int4_g32_gqa_mma_ext as ext
++
++        _ext = ext
++        logger.info_once(
++            "Loaded SM75 int4_g32_gqa_mma CUDA extension.",
++            scope="global",
++        )
++    except Exception as exc:
++        logger.warning_once(
++            "int4_g32_gqa_mma_ext unavailable (%s); falling back to Triton.",
++            exc,
++            scope="global",
++        )
++        _ext = None
++    return _ext
++
++
++def alloc_scratch(
++    max_tokens: int,
++    num_q_heads: int,
++    device: torch.device,
++    num_segs: int | None = None,
++) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None:
++    if get_ext() is None or max_tokens <= 0 or num_q_heads <= 0:
++        return None
++    if num_segs is None:
++        num_segs = default_segments(device)
++    segm_out = torch.empty(
++        (max_tokens, num_q_heads, num_segs, 128),
++        dtype=torch.float32,
++        device=device,
++    )
++    segm_max = torch.empty(
++        (max_tokens, num_q_heads, num_segs),
++        dtype=torch.float32,
++        device=device,
++    )
++    segm_exp = torch.empty(
++        (max_tokens, num_q_heads, num_segs),
++        dtype=torch.float32,
++        device=device,
++    )
++    return (segm_out, segm_max, segm_exp)
++
++
++def run_int4_g32_gqa_mma(
++    out: torch.Tensor,
++    scratch: tuple[torch.Tensor, torch.Tensor, torch.Tensor],
++    q: torch.Tensor,
++    k: torch.Tensor,
++    v: torch.Tensor,
++    block_table: torch.Tensor,
++    seq_lens: torch.Tensor,
++    cu_q: torch.Tensor,
++    scale: float,
++) -> None:
++    ext = _ext
++    if ext is None:
++        raise RuntimeError("int4_g32_gqa_mma_ext is not loaded")
++    segm_out, segm_max, segm_exp = scratch
++    num_segs = segm_max.shape[2]
++    block_size = v.shape[1]
++    num_q_heads = q.shape[1]
++    num_kv_heads = k.shape[2]
++    num_q_per_kv = num_q_heads // num_kv_heads
++    ext.int4_g32_gqa_mma_fwd(
++        out,
++        segm_out,
++        segm_max,
++        segm_exp,
++        q,
++        k,
++        v,
++        block_table,
++        seq_lens,
++        cu_q,
++        float(scale),
++        int(block_size),
++        int(num_q_heads),
++        int(num_q_per_kv),
++        int(num_kv_heads),
++        int(num_segs),
++    )
+diff -ruN a/vllm/v1/attention/ops/int4_group32.py b/vllm/v1/attention/ops/int4_group32.py
+--- a/vllm/v1/attention/ops/int4_group32.py	1970-01-01 00:00:00.000000000 +0000
++++ b/vllm/v1/attention/ops/int4_group32.py	2026-12-30 12:36:19.096094445 +0000
+@@ -0,0 +1,69 @@
++# SPDX-License-Identifier: Apache-2.0
++"""Asymmetric group-32 KV cache for the Muse-Glimmer INT4 checkpoint."""
++
++from vllm.triton_utils import tl, triton
++
++
++def int4_group32_row_bytes(head_dim: int) -> int:
++    if head_dim % 32:
++        raise ValueError("Group-32 INT4 KV requires a head dimension divisible by 32")
++    return head_dim // 32 * 20
++
++
++@triton.jit
++def load_int4_group32(row, dim, mask):
++    group = row + (dim // 32) * 20
++    codes = tl.load(group + dim % 16, mask, other=0).to(tl.int32)
++    code = (codes >> ((dim % 32 // 16) * 4)) & 15
++    scale = tl.load((group + 16).to(tl.pointer_type(tl.float16)), mask, other=0)
++    minimum = tl.load((group + 18).to(tl.pointer_type(tl.float16)), mask, other=0)
++    return tl.fma(code.to(tl.float32), scale.to(tl.float32), minimum.to(tl.float32))
++
++
++@triton.jit
++def _store(
++    source, cache, slots,
++    token_stride, head_stride, dim_stride,
++    page_stride, slot_stride, cache_head_stride,
++    PAGE_SIZE: tl.constexpr,
++):
++    token = tl.program_id(0)
++    head = tl.program_id(1)
++    group = tl.program_id(2)
++    slot = tl.load(slots + token)
++    if slot < 0:
++        return
++
++    cols = tl.arange(0, 16)
++    base = source + token * token_stride + head * head_stride
++    low = tl.load(base + (group * 32 + cols) * dim_stride).to(tl.float32)
++    high = tl.load(base + (group * 32 + 16 + cols) * dim_stride).to(tl.float32)
++    minimum = tl.minimum(tl.min(low, 0), tl.min(high, 0))
++    maximum = tl.maximum(tl.max(low, 0), tl.max(high, 0))
++    scale = (maximum - minimum) / 15.0
++    denom = tl.where(scale > 0.0, scale, 1.0)
++    lo = tl.extra.cuda.libdevice.rint(tl.div_rn(low - minimum, denom))
++    hi = tl.extra.cuda.libdevice.rint(tl.div_rn(high - minimum, denom))
++    lo = tl.minimum(tl.maximum(lo, 0), 15).to(tl.int32)
++    hi = tl.minimum(tl.maximum(hi, 0), 15).to(tl.int32)
++
++    row = (
++        cache + slot // PAGE_SIZE * page_stride
++        + slot % PAGE_SIZE * slot_stride
++        + head * cache_head_stride + group * 20
++    )
++    tl.store(row + cols, lo | (hi << 4))
++    tl.store((row + 16).to(tl.pointer_type(tl.float16)), scale.to(tl.float16))
++    tl.store((row + 18).to(tl.pointer_type(tl.float16)), minimum.to(tl.float16))
++
++
++def store_int4_group32(source, cache, slots):
++    _, heads, head_dim = source.shape
++    assert slots.is_contiguous() and cache.stride(-1) == 1
++    assert cache.shape[-1] == int4_group32_row_bytes(head_dim)
++    _store[(slots.numel(), heads, head_dim // 32)](
++        source, cache, slots,
++        *source.stride(), *cache.stride()[:3],
++        PAGE_SIZE=cache.shape[1],
++        num_warps=1,
++    )
+diff -ruN a/vllm/v1/attention/ops/sm75_nvfp4.py b/vllm/v1/attention/ops/sm75_nvfp4.py
+--- a/vllm/v1/attention/ops/sm75_nvfp4.py	1970-01-01 00:00:00.000000000 +0000
++++ b/vllm/v1/attention/ops/sm75_nvfp4.py	2026-12-30 12:40:12.581273038 +0000
+@@ -0,0 +1,125 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""NVFP4 pages for Qwen4 QSA on SM75."""
++
++import torch
++
++from vllm.triton_utils import tl, triton
++
++
++@triton.jit
++def _decode_e4m3_scale(bits):
++    exponent = ((bits >> 3) & 15).to(tl.int32)
++    mantissa = (bits & 7).to(tl.float32) * 0.125
++    significand = tl.where(exponent == 0, mantissa, 1.0 + mantissa)
++    return significand * tl.exp2((tl.maximum(exponent, 1) - 7).to(tl.float32))
++
++
++@triton.jit
++def _encode_e4m3_scale(values):
++    magnitude = tl.clamp(values, 2.0**-9, 448.0)
++    exponent = tl.floor(tl.log2(tl.maximum(magnitude, 2.0**-6)))
++    mantissa = tl.extra.cuda.libdevice.rint(magnitude * tl.exp2(3.0 - exponent))
++    return ((exponent + 6).to(tl.int32) * 8 + mantissa.to(tl.int32)).to(tl.uint8)
++
++
++@triton.jit
++def _encode_e2m1(values):
++    magnitude = tl.abs(values)
++    # Round ties to the encoding with an even mantissa.
++    code = (magnitude > 0.25).to(tl.uint8)
++    code += (magnitude >= 0.75).to(tl.uint8)
++    code += (magnitude > 1.25).to(tl.uint8)
++    code += (magnitude >= 1.75).to(tl.uint8)
++    code += (magnitude > 2.5).to(tl.uint8)
++    code += (magnitude >= 3.5).to(tl.uint8)
++    code += (magnitude > 5.0).to(tl.uint8)
++    return code | tl.where(values < 0, 8, 0).to(tl.uint8)
++
++
++@triton.jit
++def load_nvfp4(cache_row, dim, valid, HEAD_DIM: tl.constexpr):
++    packed = tl.load(cache_row + dim // 2, valid, 0)
++    code = (packed >> (4 * (dim % 2))) & 15
++    magnitude = (code & 7).to(tl.uint16)
++    # Rebase the E2M1 exponent to FP16. Codes 0 and 1 encode 0 and 0.5.
++    value_bits = tl.where(
++        magnitude < 2, magnitude * 0x3800, (magnitude << 9) + 0x3800,
++    )
++    value_bits |= (code.to(tl.uint16) & 8) << 12
++    value = value_bits.to(tl.uint16).to(tl.float16, bitcast=True)
++    scale_bits = tl.load(cache_row + HEAD_DIM // 2 + dim // 16, valid, 0).to(tl.uint16)
++    scale_normal = ((scale_bits << 7) + 0x2000).to(tl.uint16).to(tl.float16, bitcast=True)
++    scale_subnormal = (scale_bits.to(tl.float32) * (2.0**-9)).to(tl.float16)
++    scale = tl.where(scale_bits >= 8, scale_normal, scale_subnormal)
++    return tl.inline_asm_elementwise(
++        "mul.rn.f16 $0, $1, $2;", constraints="=h,h,h", args=[value, scale],
++        dtype=tl.float16, is_pure=True, pack=1,
++    )
++
++
++@triton.jit
++def _unpack_rows(packed, output, ROWS: tl.constexpr, HEAD_DIM: tl.constexpr):
++    row = tl.program_id(0) * 16 + tl.arange(0, 16)
++    dim = tl.arange(0, HEAD_DIM)
++    width = HEAD_DIM // 2 + HEAD_DIM // 16
++    values = load_nvfp4(packed + row[:, None] * width, dim[None, :],
++                        row[:, None] < ROWS, HEAD_DIM)
++    tl.store(output + row[:, None] * HEAD_DIM + dim[None, :], values,
++             row[:, None] < ROWS)
++
++
++def unpack_nvfp4_rows(packed: torch.Tensor, head_dim: int) -> torch.Tensor:
++    rows = packed.shape[0]
++    assert packed.is_contiguous()
++    output = torch.empty((rows, head_dim), device=packed.device, dtype=torch.float16)
++    _unpack_rows[(triton.cdiv(rows, 16),)](packed, output, rows, head_dim, num_warps=4)
++    return output
++
++
++@triton.jit
++def _store_nvfp4(
++    key, value, cache, slots,
++    stride_kt, stride_kh, stride_vt, stride_vh,
++    stride_cb, stride_ct, stride_ch,
++    PAGE_SIZE: tl.constexpr, HEAD_DIM: tl.constexpr,
++):
++    token = tl.program_id(0)
++    head = tl.program_id(1)
++    side = tl.program_id(2)
++    slot = tl.load(slots + token)
++    if slot < 0:
++        return
++    dims = tl.arange(0, HEAD_DIM)
++    if side == 0:
++        vals = tl.load(key + token * stride_kt + head * stride_kh + dims)
++    else:
++        vals = tl.load(value + token * stride_vt + head * stride_vh + dims)
++    groups = tl.reshape(vals.to(tl.float32), (HEAD_DIM // 16, 16))
++    amax = tl.max(tl.abs(groups), axis=1)
++    scale = _encode_e4m3_scale(amax / 6.0)
++    normalized = groups / _decode_e4m3_scale(scale)[:, None]
++    codes = _encode_e2m1(tl.reshape(normalized, (HEAD_DIM,)))
++    low, high = tl.split(tl.reshape(codes, (HEAD_DIM // 2, 2)))
++    dst = (
++        cache + (slot // PAGE_SIZE).to(tl.int64) * stride_cb
++        + (slot % PAGE_SIZE) * stride_ct + head * stride_ch
++        + side * (HEAD_DIM // 2 + HEAD_DIM // 16)
++    )
++    tl.store(dst + tl.arange(0, HEAD_DIM // 2), low | (high << 4))
++    tl.store(dst + HEAD_DIM // 2 + tl.arange(0, HEAD_DIM // 16), scale)
++
++
++def store_nvfp4(
++    key: torch.Tensor, value: torch.Tensor, cache: torch.Tensor, slots: torch.Tensor
++) -> None:
++    """Scatter quantized K/V to a strided [page, head, token, bytes] view."""
++    head_dim = key.shape[-1]
++    assert key.stride(-1) == value.stride(-1) == slots.stride(0) == cache.stride(-1) == 1
++    assert cache.dtype == torch.uint8 and cache.shape[-1] == 2 * (head_dim // 2 + head_dim // 16)
++    if slots.numel():
++        _store_nvfp4[(slots.numel(), key.shape[1], 2)](
++            key, value, cache, slots, *key.stride()[:2], *value.stride()[:2],
++            cache.stride(0), cache.stride(2), cache.stride(1), cache.shape[2],
++            head_dim, num_warps=4,
++        )
+diff -ruN a/vllm/v1/attention/ops/triton_unified_attention.py b/vllm/v1/attention/ops/triton_unified_attention.py
+--- a/vllm/v1/attention/ops/triton_unified_attention.py	2026-12-30 12:24:35.124404523 +0000
++++ b/vllm/v1/attention/ops/triton_unified_attention.py	2026-12-30 12:40:12.609037121 +0000
+@@ -14,8 +14,10 @@
+ 
+ import vllm.envs as envs
+ from vllm.logger import init_logger
++from vllm.v1.attention.ops.sm75_nvfp4 import load_nvfp4
+ from vllm.platforms import current_platform
+ from vllm.triton_utils import tl, triton
++from vllm.v1.attention.ops.int4_group32 import load_int4_group32
+ from vllm.v1.attention.ops.triton_attention_helpers import (
+     apply_alibi_to_score,
+     apply_softcap,
+@@ -389,6 +391,8 @@
+     # FP8_PER_TOKEN_HEAD (3). Sub-byte INT4 (4) uses its own
+     # int4_per_token_head kernel, not this one.
+     KV_QUANT_MODE: tl.constexpr = 0,
++    USE_INT4_GROUP32: tl.constexpr = False,
++    USE_NVFP4: tl.constexpr = False,
+     FP8_MIN: tl.constexpr = float8_info.min,
+     FP8_MAX: tl.constexpr = float8_info.max,
+     # Chunked / block-local attention.  ``CHUNK_LOOKBACK >= 0`` enables
+@@ -621,6 +625,42 @@
+                 HEAD_SIZE,
+                 HEAD_SIZE_PADDED,
+             )
++        elif USE_NVFP4:
++            k_row = (
++                physical_block_idx * stride_k_cache_0
++                + kv_head_idx * stride_k_cache_2
++                + (seq_offset % BLOCK_SIZE) * stride_k_cache_1
++            )
++            v_row = (
++                physical_block_idx * stride_v_cache_0
++                + kv_head_idx * stride_v_cache_2
++                + (seq_offset % BLOCK_SIZE) * stride_v_cache_1
++            )
++            mask = tile_mask[:, None] & dim_mask[None, :]
++            K_load = load_nvfp4(
++                key_cache_ptr + k_row[None, :], offs_d[:, None], mask.T, HEAD_SIZE
++            )
++            V_load = load_nvfp4(
++                value_cache_ptr + v_row[:, None], offs_d[None, :], mask, HEAD_SIZE
++            )
++        elif USE_INT4_GROUP32:
++            k_row = (
++                physical_block_idx * stride_k_cache_0
++                + kv_head_idx * stride_k_cache_2
++                + (seq_offset % BLOCK_SIZE) * stride_k_cache_1
++            )
++            v_row = (
++                physical_block_idx * stride_v_cache_0
++                + kv_head_idx * stride_v_cache_2
++                + (seq_offset % BLOCK_SIZE) * stride_v_cache_1
++            )
++            mask = tile_mask[:, None] & dim_mask[None, :]
++            K_load = load_int4_group32(
++                key_cache_ptr + k_row[:, None], offs_d[None, :], mask
++            ).T
++            V_load = load_int4_group32(
++                value_cache_ptr + v_row[:, None], offs_d[None, :], mask
++            )
+         else:
+             v_offset = (
+                 physical_block_idx[:, None] * stride_v_cache_0
+@@ -747,10 +787,8 @@
+         else:
+             # Keep softmax weights representable when the P @ V dot uses FP8
+             # tensor cores. Undo the power-of-two scale after the dot.
+-            if V.dtype == tl.float8e4nv:
+-                p_scale = 256.0
+-            elif V.dtype.is_fp8():
+-                p_scale = 128.0
++            if V.dtype.is_fp8():
++                p_scale = 256.0 if V.dtype == tl.float8e4nv else 128.0
+             else:
+                 p_scale = 1.0
+             acc += tl.dot((P * p_scale).to(V.dtype), V) / p_scale
+@@ -1106,6 +1144,12 @@
+     if sinks is not None:
+         assert sinks.shape[0] == q.shape[1], "Sinks must be num_query_heads size"
+ 
++    use_int4_group32 = kv_quant_mode == KVQuantMode.INT4_GROUP32
++    use_nvfp4 = kv_quant_mode == KVQuantMode.NVFP4
++    if use_int4_group32 or use_nvfp4:
++        assert not use_td
++        assert k.stride(-1) == v.stride(-1) == 1
++
+     use_per_token_head_scales = kv_quant_mode in (
+         KVQuantMode.INT8_PER_TOKEN_HEAD,
+         KVQuantMode.FP8_PER_TOKEN_HEAD,
+@@ -1581,6 +1625,8 @@
+         USE_FP8=output_scale is not None,
+         IS_3D=use_3d,
+         KV_QUANT_MODE=kv_quant_mode,
++        USE_INT4_GROUP32=use_int4_group32,
++        USE_NVFP4=use_nvfp4,
+         Q_IS_FP8=(q.dtype == current_platform.fp8_dtype()),
+         CHUNK_LOOKBACK=chunk_lookback,
+         CHUNK_SIZE=chunk_size,
+diff -ruN a/vllm/v1/core/kv_cache_planning.py b/vllm/v1/core/kv_cache_planning.py
+--- a/vllm/v1/core/kv_cache_planning.py	2026-12-30 12:24:35.128404415 +0000
++++ b/vllm/v1/core/kv_cache_planning.py	2026-12-30 12:42:55.992590306 +0000
+@@ -775,7 +775,19 @@
+         return None
+ 
+     bucketed = []
+-    for bucket in _bucket_layers(layer_configs):
++    buckets = _bucket_layers(layer_configs)
++    if vllm_config.model_config.hf_config.model_type == "muse_glimmer":
++        split_buckets: list[dict[str, KVCacheLayerConfig]] = []
++        for bucket in buckets:
++            if not issubclass(KVCacheGroup.from_layers(bucket).manager_cls, SlidingWindowManager):
++                split_buckets.append(bucket)
++                continue
++            by_page: dict[int, dict[str, KVCacheLayerConfig]] = defaultdict(dict)
++            for name, layer_config in bucket.items():
++                by_page[layer_config.spec.page_size_bytes][name] = layer_config
++            split_buckets.extend(by_page.values())
++        buckets = split_buckets
++    for bucket in buckets:
+         bucket_group = KVCacheGroup.from_layers(bucket)
+         page_size_layers: dict[int, list[str]] = defaultdict(list)
+         for layer_name, layer_config in bucket.items():
+diff -ruN a/vllm/v1/kv_cache_interface.py b/vllm/v1/kv_cache_interface.py
+--- a/vllm/v1/kv_cache_interface.py	2026-12-30 12:24:35.054406418 +0000
++++ b/vllm/v1/kv_cache_interface.py	2026-12-30 12:36:19.222631821 +0000
+@@ -73,6 +73,7 @@
+     # False). Registered handlers return this when they own kernel selection
+     # rather than reusing an upstream kernel path. See KVCacheDTypeHandler.
+     CUSTOM = 15
++    INT4_GROUP32 = 16
+ 
+     @property
+     def is_per_token_head(self) -> bool:
+@@ -120,6 +121,8 @@
+     handler = get_kv_cache_dtype_handler(kv_cache_dtype)
+     if handler is not None:
+         return handler.quant_mode()
++    if kv_cache_dtype == "int4_group32":
++        return KVQuantMode.INT4_GROUP32
+     if kv_cache_dtype == "int4_per_token_head":
+         return KVQuantMode.INT4_PER_TOKEN_HEAD
+     if kv_cache_dtype == "int8_per_token_head":
+diff -ruN a/vllm/v1/worker/gpu/spec_decode/dflash/utils.py b/vllm/v1/worker/gpu/spec_decode/dflash/utils.py
+--- a/vllm/v1/worker/gpu/spec_decode/dflash/utils.py	2026-12-30 12:24:35.211402169 +0000
++++ b/vllm/v1/worker/gpu/spec_decode/dflash/utils.py	2026-12-30 12:36:19.221827701 +0000
+@@ -80,6 +80,8 @@
+     draft_inner = dflash_model.model
+ 
+     maybe_share_target_embed(dflash_model, draft_inner, target_inner)
++    if vllm_config.model_config.hf_config.model_type == "muse_glimmer":
++        draft_inner.target_embed_norm = target_inner.embed_norm
+ 
+     target_lm_head = get_target_lm_head(target_model, target_language_model)
+     draft_lm_head = getattr(dflash_model, "lm_head", None)
+diff -ruN a/vllm/v1/worker/gpu/spec_decode/dflash2/speculator.py b/vllm/v1/worker/gpu/spec_decode/dflash2/speculator.py
+--- a/vllm/v1/worker/gpu/spec_decode/dflash2/speculator.py	2026-12-30 12:24:35.211402169 +0000
++++ b/vllm/v1/worker/gpu/spec_decode/dflash2/speculator.py	2026-12-30 12:36:19.222375106 +0000
+@@ -262,6 +262,7 @@
+         scores = self._score_candidates(
+             candidate_ids, unary_logits.view_as(candidate_ids), hidden_states
+         )
++        scores = torch.nan_to_num(scores.float(), nan=0.0, posinf=1e4, neginf=-1e4)
+         return candidate_ids, scores
+ 
+     def _score_candidates(
