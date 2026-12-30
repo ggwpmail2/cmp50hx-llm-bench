@@ -17,6 +17,7 @@
 | Swift 1.5 Qwen3.8-27B INT4 | weicj vLLM-2080Ti-Definitive | готово |
 | Muse Glimmer 1.5 30B INT4 | weicj vLLM-2080Ti-Definitive | готово |
 | Muse Glimmer 1.5 30B INT4 | vLLM 0.36.0 с патчами | готово |
+| Muse Glimmer 1.5 30B OrbitQuant 4 бита | NInfer 2026-12-30.2, одна карта | готово |
 
 ## Состав
 
