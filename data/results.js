@@ -38,20 +38,20 @@ window.RESULTS = {
       ]
     },
     {
-      id: "swift27", pack: "Пока проверен один вариант.", name: "Swift 1.5 27B", about: "на базе Qwen3.8-27B", state: "тесты идут",
+      id: "swift27", pack: "Пока проверен один вариант.", name: "Swift 1.5 27B", about: "на базе Qwen3.8-27B", state: "готово",
       title: "Swift 27B быстр в коде, но ошибается чаще",
-      text: "На коде HyperQwen выдаёт 173 токена в секунду, на обычном тексте 76: драфтер DFlash2 лучше угадывает код. Агентские задачи решает хуже Qwen4.",
+      text: "На коде HyperQwen выдаёт 173 токена в секунду, на обычном тексте 76: драфтер DFlash2 лучше угадывает код. Без thinking задачи решает хуже Qwen4, с thinking в одном прогоне сдала все 8, но за 22 минуты.",
       notes: [
         "Перед запуском модель подготовлена скриптом HyperQwen: выходной слой и таблица токенов переведены в int8. Это ускорило генерацию на 6–10 %, чтение промпта не изменилось.",
-        "Агентские задачи шли без thinking, как и у Qwen4. Прогон с thinking идёт отдельно.",
+        "Агентские задачи шли без thinking, как и у Qwen4. С thinking сделан один прогон: 8 из 8 за 1345 с, лимит на задачу 15 минут вместо 5. Qwen4 с thinking на этих задачах не проверяли.",
         "Исходная модель с Hugging Face весит 19,5 ГБ, после подготовки 16,5 ГБ."
       ],
       runs: [
         {
-          slot: 4, engine: "HyperQwen", version: "vLLM 0.34.0", quant: "INT4 (W4A16)", size: "16,5 ГБ", state: "проверяем с thinking",
-          quotes: [58, 63], analysis: [103, 124],
-          prefill: { "8k": 1221, "30k": 1134, "60k": 1029 },
-          code: 173.3, prose: 76.3, vram: [19.6, 19.6], wait: { "8k": 6.5, "30k": 26.4, "60k": 58.1 },
+          slot: 4, engine: "HyperQwen", version: "vLLM 0.34.0", quant: "INT4 (W4A16)", size: "16,5 ГБ", state: "готово",
+          quotes: [58, 63], analysis: [103, 124], cjk: 0, glue: 0,
+          prefill: { "8k": 1221, "30k": 1134, "60k": 1029, "188k": 736 },
+          code: 173.3, prose: 76.3, deep: 54.2, cached: 1.0, vram: [19.6, 19.6], wait: { "8k": 6.5, "30k": 26.4, "60k": 58.1, "188k": 254.8 },
           fails: [["legacy", "jobqueue"], ["duration", "tsfix", "jobqueue"], ["duration", "ratelimit", "legacy", "jobqueue"]]
         }
       ]
