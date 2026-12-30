@@ -12,6 +12,7 @@
 | Qwen4-35B-A3B | Strata, Ultra | готово |
 | Qwen4-35B-A3B | weicj vLLM-2080Ti-Definitive, NVFP4 | готово |
 | Swift 1.5 Qwen3.8-27B INT4 | HyperQwen | готово |
+| Qwen3.8-27B с адаптером opencode, GPTQ INT4 | HyperQwen | готово |
 | Muse Glimmer 1.5 30B INT4 | weicj, vLLM | в очереди |
 
 ## Состав

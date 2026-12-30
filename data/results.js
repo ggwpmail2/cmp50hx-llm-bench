@@ -38,26 +38,35 @@ window.RESULTS = {
       ]
     },
     {
-      id: "swift27", pack: "Пока проверен один вариант.", name: "Swift 1.5 27B", about: "на базе Qwen3.8-27B", state: "готово",
-      title: "Swift 27B быстр в коде, но ошибается чаще",
-      text: "На коде HyperQwen выдаёт 173 токена в секунду, на обычном тексте 76: драфтер DFlash2 лучше угадывает код. Без thinking задачи решает хуже Qwen4, с thinking в одном прогоне сдала все 8, но за 22 минуты.",
+      id: "swift27", pack: "Один движок и две версии модели: Swift 1.5 и Qwen3.8-27B со вшитым адаптером opencode.", name: "Qwen3.8-27B", about: "Swift 1.5 и версия с opencode", state: "готово",
+      title: "27B быстра в коде, но ошибается чаще",
+      text: "На коде HyperQwen выдаёт 173 токена в секунду, на обычном тексте 76: драфтер DFlash2 лучше угадывает код. Без thinking обе версии решают задачи хуже Qwen4. Swift с thinking в одном прогоне сдала все 8, но за 22 минуты.",
       notes: [
         "Перед запуском модель подготовлена скриптом HyperQwen: выходной слой и таблица токенов переведены в int8. Это ускорило генерацию на 6–10 %, чтение промпта не изменилось.",
-        "Агентские задачи шли без thinking, как и у Qwen4. С thinking сделан один прогон: 8 из 8 за 1345 с, лимит на задачу 15 минут вместо 5. Qwen4 с thinking на этих задачах не проверяли.",
-        "Исходная модель с Hugging Face весит 19,5 ГБ, после подготовки 16,5 ГБ."
+        "Агентские задачи шли без thinking, как и у Qwen4. У Swift с thinking сделан один прогон: 8 из 8 за 1345 с, лимит на задачу 15 минут вместо 5. Qwen4 с thinking на этих задачах не проверяли.",
+        "Swift с Hugging Face весит 19,5 ГБ, после подготовки 16,5 ГБ.",
+        "Версия с opencode сдала 6, 8 и 4 задачи из 8. Разброс большой, поэтому один удачный прогон ничего не доказывает.",
+        "У версии с opencode не мерили промпт 188k и десять русских ответов."
       ],
       runs: [
         {
-          slot: 4, engine: "HyperQwen", version: "vLLM 0.34.0", quant: "INT4 (W4A16)", size: "16,5 ГБ", state: "готово",
+          slot: 4, engine: "Swift 1.5", version: "HyperQwen, vLLM 0.34.0", quant: "INT4 (W4A16)", size: "16,5 ГБ", state: "готово",
           quotes: [58, 63], analysis: [103, 124], cjk: 0, glue: 0,
           prefill: { "8k": 1221, "30k": 1134, "60k": 1029, "188k": 736 },
           code: 173.3, prose: 76.3, deep: 54.2, cached: 1.0, vram: [19.6, 19.6], wait: { "8k": 6.5, "30k": 26.4, "60k": 58.1, "188k": 254.8 },
           fails: [["legacy", "jobqueue"], ["duration", "tsfix", "jobqueue"], ["duration", "ratelimit", "legacy", "jobqueue"]]
+        },
+        {
+          slot: 5, engine: "С opencode", version: "HyperQwen, vLLM 0.34.0", quant: "GPTQ INT4 (W4A16)", size: "16,8 ГБ", state: "готово",
+          quotes: [58, 69], analysis: [135, 239],
+          prefill: { "8k": 1220, "30k": 1148, "60k": 1053 },
+          code: 169.5, prose: 79.2, start: 132, vram: [19.6, 19.6], wait: { "8k": 6.6, "30k": 26.1, "60k": 56.8 },
+          fails: [["tsfix", "jobqueue"], [], ["ttlcache", "ratelimit", "tsfix", "jobqueue"]]
         }
       ]
     },
     {
-      id: "muse", pack: "Оба движка возьмут одни и те же файлы.", name: "Muse Glimmer 1.5 30B", about: "30 млрд параметров", state: "в очереди",
+      id: "muse", pack: "Оба движка возьмут одни и те же файлы.", name: "Muse Glimmer 1.5 30B", about: "30 млрд параметров", state: "тесты идут",
       title: "Muse Glimmer ждёт своей очереди",
       text: "Сравним два движка на одних и тех же файлах модели. Скорость на vLLM 0.32.0 уже есть в <a href=\"https://ggwpmail2.github.io/cmp50hx-unlock-full-power/benchmarks/2026-12-30-sm-unlock/\">отчёте об анлоке карт</a>, но там другие промпты.",
       notes: [],
