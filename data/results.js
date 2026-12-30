@@ -23,7 +23,7 @@ window.RESULTS = {
     { id: "weicj", slot: 3, name: "weicj vLLM", quant: "NVFP4", version: "0.3.8", pending: true }
   ],
   others: [
-    { model: "Swift 1.5 Qwen3.8-27B INT4", engine: "HyperQwen, vLLM 0.34.0", state: "предварительно, без DFlash2", prefill: "1217 / 1132", decode: "100,5" },
+    { model: "Swift 1.5 Qwen3.8-27B INT4", engine: "HyperQwen, vLLM 0.34.0", state: "предварительно, с DFlash2", prefill: "1217 / 1132", decode: "100,5" },
     { model: "Muse Glimmer 1.5 30B INT4", engine: "weicj, vLLM", state: "в очереди", prefill: "", decode: "" },
     { model: "NemoChonk Nano 95B", engine: "Strata, NInfer", state: "в очереди", prefill: "", decode: "" }
   ]
