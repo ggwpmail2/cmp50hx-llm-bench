@@ -1,0 +1,10 @@
+500 tok 51.3 t/s
+500 tok 78.2 t/s
+500 tok 53.3 t/s
+avg 60.93554839040877
+8k: 7908 tok, first 3.0s -> prefill 2655 t/s
+30k: 29933 tok, first 11.9s -> prefill 2514 t/s
+60k: 59856 tok, first 25.0s -> prefill 2396 t/s
+cold: prompt 186929 tok, first 100.7s -> prefill 1856 t/s; decode 51 tok = 96.3 t/s; needle OK; answer: '73915'
+cached: prompt 186937 tok, first 1.8s -> prefill 101879 t/s; decode 789 tok = 45.5 t/s; needle OK; answer: 'Секретный код доступа, указанный в самом начале документа, — **73915**.\n\nДалее в'
+ninfer: {'cjk': 0, 'glue': 0, 'lat': 353, 'tok': 15164} 51.8 t/s []

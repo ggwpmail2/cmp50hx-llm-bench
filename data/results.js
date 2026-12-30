@@ -29,7 +29,7 @@ window.RESULTS = {
           code: 117.0, prose: 93.9, deep: 90.2, cached: 7.9, start: 45, vram: [17.8, 16.6], wait: { "8k": 6.8, "30k": 14.0, "60k": 24.8, "188k": 72.7 }
         },
         {
-          slot: 3, engine: "weicj vLLM", version: "0.3.8", quant: "NVFP4", size: "46,9 ГБ", state: "готово",
+          slot: 3, engine: "weicj", version: "0.3.8", quant: "NVFP4", size: "46,9 ГБ", state: "готово",
           fails: [["shop", "tsfix", "jobqueue"], ["jobqueue"], ["shop", "tsfix", "legacy", "jobqueue"]],
           quotes: [82, 84], analysis: [79, 100], cjk: 14, glue: 7,
           prefill: { "8k": 3082, "30k": 2986, "60k": 2881, "188k": 2500 },
@@ -38,7 +38,7 @@ window.RESULTS = {
       ]
     },
     {
-      id: "swift27", pack: "Три версии модели: Swift 1.5 на HyperQwen и weicj, версия с адаптером opencode на HyperQwen, обычная Qwen3.8-27B на NInfer.", name: "Qwen3.8-27B", about: "Swift 1.5, версия с opencode и обычная", state: "готово",
+      id: "swift27", pack: "HQ — это HyperQwen. На нём проверены две версии модели, Swift 1.5 и с адаптером opencode. На weicj стоит Swift 1.5, на NInfer обычная Qwen3.8-27B.", name: "Qwen3.8-27B", about: "Swift 1.5, версия с opencode и обычная", state: "готово",
       title: "27B быстра в коде, но ошибается чаще",
       text: "На коде HyperQwen выдаёт 173 токена в секунду, на обычном тексте 76: драфтер DFlash2 лучше угадывает код. Обычная модель на NInfer решает задачи не лучше, а код пишет вдвое медленнее. Без thinking все версии уступают Qwen4. Swift с thinking в одном прогоне сдала все 8, но за 22 минуты.",
       notes: [
@@ -53,28 +53,28 @@ window.RESULTS = {
       ],
       runs: [
         {
-          slot: 4, engine: "Swift 1.5", version: "HyperQwen, vLLM 0.34.0", quant: "INT4 (W4A16)", size: "16,5 ГБ", state: "готово",
+          slot: 4, engine: "HQ Swift 1.5", version: "HyperQwen, vLLM 0.34.0", quant: "Swift 1.5, INT4", size: "16,5 ГБ", state: "готово",
           quotes: [58, 63], analysis: [103, 124], cjk: 0, glue: 0,
           prefill: { "8k": 1221, "30k": 1134, "60k": 1029, "188k": 736 },
           code: 173.3, prose: 76.3, deep: 54.2, cached: 1.0, vram: [19.6, 19.6], wait: { "8k": 6.5, "30k": 26.4, "60k": 58.1, "188k": 254.8 },
           fails: [["legacy", "jobqueue"], ["duration", "tsfix", "jobqueue"], ["duration", "ratelimit", "legacy", "jobqueue"]]
         },
         {
-          slot: 5, engine: "С opencode", version: "HyperQwen, vLLM 0.34.0", quant: "GPTQ INT4 (W4A16)", size: "16,8 ГБ", state: "готово",
+          slot: 5, engine: "HQ Tune Opencode", version: "HyperQwen, vLLM 0.34.0", quant: "Qwen3.8 с адаптером opencode, INT4", size: "16,8 ГБ", state: "готово",
           quotes: [58, 69], analysis: [135, 239],
           prefill: { "8k": 1220, "30k": 1148, "60k": 1053 },
           code: 169.5, prose: 79.2, start: 132, vram: [19.6, 19.6], wait: { "8k": 6.6, "30k": 26.1, "60k": 56.8 },
           fails: [["tsfix", "jobqueue"], [], ["ttlcache", "ratelimit", "tsfix", "jobqueue"]]
         },
         {
-          slot: 1, engine: "NInfer", version: "2026-12-30.2", quant: "официальный файл NInfer", size: "20,4 ГБ", state: "готово",
+          slot: 1, engine: "NInfer", version: "2026-12-30.2", quant: "Qwen3.8, официальный файл", size: "20,4 ГБ", state: "готово",
           quotes: [51, 55], analysis: [416, 864], cjk: 0, glue: 0,
           prefill: { "8k": 989, "30k": 1021, "60k": 937, "188k": 689 },
           code: 81.6, prose: 40.6, deep: 28.5, start: 21, vram: [17.6, 12.6], wait: { "8k": 8.1, "30k": 29.4, "60k": 63.9, "188k": 272.0 },
           fails: [["jobqueue"], ["ratelimit", "tsfix", "jobqueue"], ["shop", "jobqueue"]]
         },
         {
-          slot: 3, engine: "Swift 1.5 на weicj", version: "0.3.8, vLLM 0.34.0", quant: "INT4 (W4A16)", size: "19,5 ГБ", state: "готово",
+          slot: 3, engine: "weicj", version: "0.3.8, vLLM 0.34.0", quant: "Swift 1.5, INT4", size: "19,5 ГБ", state: "готово",
           quotes: [66, 66], analysis: [139, 159], cjk: 2, glue: 0,
           prefill: { "8k": 1321, "30k": 1226, "60k": 1104, "188k": 774 },
           code: 95.4, prose: 71.1, deep: 52.6, cached: 1.2, start: 201, vram: [19.8, 19.8], wait: { "8k": 6.1, "30k": 24.4, "60k": 54.2, "188k": 242.4 },
@@ -97,7 +97,7 @@ window.RESULTS = {
       ],
       runs: [
         {
-          slot: 3, engine: "weicj vLLM", version: "0.3.8", quant: "INT4", size: "15 ГБ", state: "готово",
+          slot: 3, engine: "weicj", version: "0.3.8", quant: "INT4", size: "15 ГБ", state: "готово",
           fails: [[], [], []],
           quotes: [68, 70], analysis: [141, 410], cjk: 0, glue: 1,
           prefill: { "8k": 2667, "30k": 2527, "60k": 2415, "188k": 1830 },
@@ -120,13 +120,13 @@ window.RESULTS = {
       ]
     },
     {
-      id: "nemochonk", pack: "Движки, на которых модель должна поместиться в две карты.", name: "NemoChonk Nano 95B", about: "95 млрд параметров", state: "в очереди",
-      title: "NemoChonk 95B пойдёт последней",
-      text: "Очередь дойдёт после Muse Glimmer. Кванты ещё не выбраны.",
+      id: "nemochonk", pack: "Движки, на которых модель должна поместиться в две карты.", name: "NemoChonk Nano 95B", about: "95 млрд параметров", state: "отложена",
+      title: "NemoChonk 95B отложена",
+      text: "Вернёмся к ней после выбора движков для остальных моделей. Кванты ещё не выбраны.",
       notes: [],
       runs: [
-        { slot: 2, engine: "Strata", state: "в очереди" },
-        { slot: 1, engine: "NInfer", state: "в очереди" }
+        { slot: 2, engine: "Strata", state: "не начато" },
+        { slot: 1, engine: "NInfer", state: "не начато" }
       ]
     }
   ]
