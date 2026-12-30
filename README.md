@@ -13,7 +13,8 @@
 | Qwen4-35B-A3B | weicj vLLM-2080Ti-Definitive, NVFP4 | готово |
 | Swift 1.5 Qwen3.8-27B INT4 | HyperQwen | готово |
 | Qwen3.8-27B с адаптером opencode, GPTQ INT4 | HyperQwen | готово |
-| Muse Glimmer 1.5 30B INT4 | weicj, vLLM | в очереди |
+| Muse Glimmer 1.5 30B INT4 | weicj vLLM-2080Ti-Definitive | готово |
+| Muse Glimmer 1.5 30B INT4 | vLLM 0.32.0 с патчами | только скорость |
 
 ## Состав
 
