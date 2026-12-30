@@ -1,0 +1,13 @@
+-- decode 1
+500 tok 153.4 t/s
+500 tok 193.1 t/s
+500 tok 164.4 t/s
+avg 170.2794252814054
+-- decode 2
+500 tok 171.5 t/s
+500 tok 185.0 t/s
+500 tok 163.5 t/s
+avg 173.34308944605687
+4k: 8047 tok, first 2.8s -> prefill 2907 t/s
+15k: 29930 tok, first 9.8s -> prefill 3049 t/s
+30k: 59860 tok, first 19.6s -> prefill 3057 t/s

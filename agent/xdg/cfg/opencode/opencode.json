@@ -1,0 +1,145 @@
+{
+ "$schema": "https://opencode.ai/config.json",
+ "provider": {
+  "ninfer": {
+   "npm": "@ai-sdk/openai-compatible",
+   "name": "ninfer Q4_K_M",
+   "options": {
+    "baseURL": "http://127.0.0.1:8090/v1",
+    "apiKey": "x"
+   },
+   "models": {
+    "nothink": {
+     "id": "qwen4-35b-a3b",
+     "name": "ninfer Q4_K_M без thinking",
+     "tool_call": true,
+     "reasoning": false,
+     "temperature": true,
+     "limit": {
+      "context": 262144,
+      "output": 32768
+     },
+     "options": {
+      "chat_template_kwargs": {
+       "enable_thinking": false
+      },
+      "temperature": 1.0,
+      "top_p": 0.95,
+      "top_k": 20
+     }
+    },
+    "think": {
+     "id": "qwen4-35b-a3b",
+     "name": "ninfer Q4_K_M thinking",
+     "tool_call": true,
+     "reasoning": true,
+     "temperature": true,
+     "limit": {
+      "context": 262144,
+      "output": 32768
+     },
+     "options": {
+      "temperature": 1.0,
+      "top_p": 0.95,
+      "top_k": 20
+     }
+    }
+   }
+  },
+  "weicj": {
+   "npm": "@ai-sdk/openai-compatible",
+   "name": "weicj NVFP4",
+   "options": {
+    "baseURL": "http://127.0.0.1:8087/v1",
+    "apiKey": "x"
+   },
+   "models": {
+    "nothink": {
+     "id": "Qwen4-35B-A3B-NVFP4",
+     "name": "weicj NVFP4 без thinking",
+     "tool_call": true,
+     "reasoning": false,
+     "temperature": true,
+     "limit": {
+      "context": 262144,
+      "output": 32768
+     },
+     "options": {
+      "chat_template_kwargs": {
+       "enable_thinking": false
+      },
+      "temperature": 1.0,
+      "top_p": 0.95,
+      "top_k": 20
+     }
+    },
+    "think": {
+     "id": "Qwen4-35B-A3B-NVFP4",
+     "name": "weicj NVFP4 thinking",
+     "tool_call": true,
+     "reasoning": true,
+     "temperature": true,
+     "limit": {
+      "context": 262144,
+      "output": 32768
+     },
+     "options": {
+      "temperature": 1.0,
+      "top_p": 0.95,
+      "top_k": 20
+     }
+    }
+   }
+  },
+  "strata": {
+   "npm": "@ai-sdk/openai-compatible",
+   "name": "strata ultra",
+   "options": {
+    "baseURL": "http://127.0.0.1:8085/v1",
+    "apiKey": "x"
+   },
+   "models": {
+    "nothink": {
+     "id": "qwen4-35b-a3b-ultra",
+     "name": "ninfer Q4_K_M без thinking",
+     "tool_call": true,
+     "reasoning": false,
+     "temperature": true,
+     "limit": {
+      "context": 262144,
+      "output": 32768
+     },
+     "options": {
+      "chat_template_kwargs": {
+       "enable_thinking": false
+      },
+      "temperature": 1.0,
+      "top_p": 0.95,
+      "top_k": 20
+     }
+    },
+    "think": {
+     "id": "qwen4-35b-a3b-ultra",
+     "name": "ninfer Q4_K_M thinking",
+     "tool_call": true,
+     "reasoning": true,
+     "temperature": true,
+     "limit": {
+      "context": 262144,
+      "output": 32768
+     },
+     "options": {
+      "temperature": 1.0,
+      "top_p": 0.95,
+      "top_k": 20
+     }
+    }
+   }
+  }
+ },
+ "permission": {
+  "edit": "allow",
+  "bash": "allow",
+  "webfetch": "allow"
+ }
+}

@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLM на двух CMP 50HX: какой движок выбрать</title>
+<meta name="description" content="Сравнение NInfer, Strata и vLLM на двух майнинговых картах CMP 50HX 20 ГБ: качество, скорость промпта и генерации.">
+<style>
+:root{color-scheme:light;--page:#f4f5f3;--surface:#fff;--ink:#191919;--muted:#626660;--line:#dfe2dc;--s1:#257de0;--s2:#f47230;--s3:#00b894;--pass:#e7ebe4}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--page:#111311;--surface:#191919;--ink:#efefef;--muted:#a0a59d;--line:#30342f;--s1:#338ced;--s2:#e76624;--s3:#00a888;--pass:#2a2f29}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--ink);font:16px/1.55 "Segoe UI",system-ui,-apple-system,Roboto,sans-serif}
+main{max-width:1040px;margin:0 auto;padding:48px 20px 80px}
+h1{font-size:clamp(28px,5vw,46px);line-height:1.1;letter-spacing:-.02em;margin:0 0 16px;max-width:18ch;text-wrap:balance}
+h2{font-size:24px;line-height:1.25;margin:64px 0 8px;letter-spacing:-.01em}
+h3{font-size:16px;margin:0 0 12px}
+p{max-width:68ch;margin:0 0 16px}
+.muted{color:var(--muted)}
+a{color:inherit;text-underline-offset:3px}
+.verdict{border-top:2px solid var(--ink);margin-top:36px;padding-top:20px}
+.verdict strong{display:block;font-size:22px;line-height:1.3;margin-bottom:8px}
+.legend{display:flex;flex-wrap:wrap;gap:8px 24px;margin:16px 0;font-size:14px;padding:0;list-style:none}
+.legend i,.name i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:8px;vertical-align:-1px}
+.panel{background:var(--surface);border-radius:8px;padding:20px;margin-top:16px;overflow-x:auto}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}
+.cols .panel{margin:0}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;font-size:15px}
+th,td{text-align:left;padding:9px 16px 9px 0;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child>*{border-bottom:0}
+td{white-space:nowrap}
+@media (max-width:560px){main{padding:32px 14px 56px}.panel{padding:14px}th,td{padding-right:10px;font-size:14px}.cell{width:25px}}
+thead th{font-size:13px;color:var(--muted);font-weight:600}
+tbody th{font-weight:500}
+.runs{display:flex;gap:2px}
+.cell{width:30px;height:26px;border-radius:4px;display:grid;place-items:center;font-size:13px;background:var(--pass);color:var(--muted)}
+.cell.fail{background:var(--ink);color:var(--surface);font-weight:700}
+.group{margin-bottom:18px}.group:last-child{margin-bottom:0}
+.group b{font-size:14px;font-weight:600}
+.bar{display:grid;grid-template-columns:1fr 62px;align-items:center;gap:10px;height:20px;border-radius:4px;font-size:14px;font-variant-numeric:tabular-nums}
+.bar span{display:block;height:14px;border-radius:0 4px 4px 0;min-width:2px}
+.bar:hover,.bar:focus-visible{background:var(--pass);outline:0}
+#tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--surface);padding:7px 10px;border-radius:6px;font-size:13px;max-width:260px;opacity:0;z-index:5}
+ul.notes{padding-left:20px;max-width:70ch}ul.notes li{margin-bottom:8px}
+code{font-family:ui-monospace,Consolas,monospace;font-size:.9em}
+</style>
+</head>
+<body>
+<main>
+<h1>LLM на двух CMP 50HX: какой движок выбрать</h1>
+<p>Две майнинговые карты CMP 50HX по 20 ГБ (Turing, sm_75), одна и та же модель и разные движки. Важнее всего качество ответов, затем скорость чтения промпта, затем скорость генерации.</p>
+<div class="verdict"><strong id="vt"></strong><p id="vx"></p><p class="muted" id="upd"></p></div>
+
+<h2>Качество: агентские задачи</h2>
+<p>Восемь задач по коду в opencode со скрытыми тестами, по три прогона на движок. Тёмная клетка с крестиком означает, что задача не сдана.</p>
+<div class="panel"><table id="agent"></table></div>
+
+<h2>Качество: длинный русский текст</h2>
+<p>Расшифровка рабочей встречи на 15 тысяч токенов: модель пишет разбор и подтверждает его цитатами. Скрипт проверяет, что каждая цитата есть в тексте дословно. Сама расшифровка не публикуется.</p>
+<div class="panel"><table id="text"></table></div>
+
+<h2>Скорость</h2>
+<p>Токенов в секунду, больше значит лучше. Промпты каждый раз новые, поэтому кеш не помогает.</p>
+<ul class="legend" id="legend"></ul>
+<div class="cols"><div class="panel"><h3>Чтение промпта по длине</h3><div id="prefill"></div></div><div class="panel"><h3>Генерация</h3><div id="decode"></div></div></div>
+<div class="panel"><table id="speed"></table></div>
+
+<h2>Другие модели</h2>
+<div class="panel"><table id="others"></table></div>
+
+<h2>Как читать результаты</h2>
+<ul class="notes">
+<li>Три прогона дают ориентир, а не доказательство: 21 из 24 против 17 из 24 ещё может быть случайностью.</li>
+<li>У NInfer включён запрет иероглифов, у Strata его не было, поэтому по иероглифам их сравнивать нельзя.</li>
+<li>Скорость промпта у NInfer снята во время загрузки файлов из сети. Без неё и без калибровки было на 3–6 % быстрее.</li>
+<li>В трёх прогонах тест задачи <code>jobqueue</code> зависал в фоне и был остановлен. Решения в этих прогонах проверку не прошли.</li>
+</ul>
+<h2>Стенд</h2>
+<p>2× CMP 50HX 20 ГБ, разблокированы до 66 и 68 SM, 215 Вт на карту, PCIe 2.0 x16, P2P. Xeon E5-2673 v4, 57 ГБ памяти в контейнере. Как разблокировать карты: <a href="https://github.com/ggwpmail2/cmp50hx-unlock-full-power">cmp50hx-unlock-full-power</a>.</p>
+<p>Скрипты, задачи, команды запуска и сырые данные: <a href="https://github.com/ggwpmail2/cmp50hx-llm-bench">репозиторий на GitHub</a>.</p>
+</main>
+<div id="tip" role="status"></div>
+<script src="data/results.js"></script>
+<script>
+const R=RESULTS,done=R.engines.filter(e=>!e.pending),$=id=>document.getElementById(id),f=n=>String(n).replace(".",",");
+const color=e=>`var(--s${e.slot})`,name=e=>`<span class="name"><i style="background:${color(e)}"></i>${e.name}</span>`;
+$("vt").textContent=R.verdict.title;$("vx").textContent=R.verdict.text;$("upd").textContent="Данные от "+R.updated.split("-").reverse().join(".");
+const wait=R.engines.filter(e=>e.pending).map(e=>`<li class="muted">${e.name} ${e.quant}: тесты идут</li>`).join("");
+$("legend").innerHTML=done.map(e=>`<li>${name(e)} <span class="muted">${e.quant}</span></li>`).join("")+wait;
+$("agent").innerHTML=`<thead><tr><th>Задача</th>${done.map(e=>`<th>${name(e)}</th>`).join("")}</tr></thead><tbody>`+R.tasks.map(t=>`<tr><th><code>${t}</code></th>${done.map(e=>`<td><div class="runs">${e.fails.map((x,i)=>{const b=x.includes(t);return `<span class="cell${b?" fail":""}" aria-label="прогон ${i+1}: ${b?"не сдана":"сдана"}" data-tip="${e.name}, ${t}, прогон ${i+1}: ${b?"не сдана":"сдана"}">${b?"×":"✓"}</span>`}).join("")}</div></td>`).join("")}</tr>`).join("")+`<tr><th>Сдано</th>${done.map(e=>`<td><b>${e.fails.reduce((a,x)=>a+R.tasks.length-x.length,0)} из ${R.tasks.length*e.fails.length}</b></td>`).join("")}</tr></tbody>`;
+const rows=(id,list)=>$(id).innerHTML=`<thead><tr><th></th>${done.map(e=>`<th>${name(e)}</th>`).join("")}</tr></thead><tbody>`+list.map(([l,g])=>`<tr><th>${l}</th>${done.map(e=>`<td>${g(e)}</td>`).join("")}</tr>`).join("")+"</tbody>";
+rows("text",[["Дословные цитаты, три прогона",e=>`<b>${e.quotes[0]} из ${e.quotes[1]}</b>`],["Время разбора",e=>`${e.analysis[0]}–${e.analysis[1]} с`],["Иероглифы, 10 русских ответов",e=>e.cjk],["Слова, где смешаны кириллица и латиница",e=>e.glue]]);
+rows("speed",[...["8k","30k","60k","188k"].map(k=>[`Промпт ${k}, t/s`,e=>e.prefill[k]]),["Генерация, t/s",e=>f(e.decode)],["Генерация на 188k, t/s",e=>f(e.decodeDeep)],["Повтор промпта 188k из кеша",e=>f(e.cached)+" с"],["Запуск сервера",e=>e.start+" с"],["Видеопамять, ГБ",e=>e.vram],["Версия",e=>e.version]]);
+function bars(id,groups){const max=Math.max(...groups.flatMap(g=>done.map(g[1])));$(id).innerHTML=groups.map(([l,g])=>`<div class="group"><b>${l}</b>${done.map(e=>`<div class="bar" tabindex="0" data-tip="${e.name}, ${l}: ${f(g(e))} t/s"><span style="width:${g(e)/max*100}%;background:${color(e)}"></span>${f(g(e))}</div>`).join("")}</div>`).join("")}
+bars("prefill",["8k","30k","60k","188k"].map(k=>[`${k} токенов`,e=>e.prefill[k]]));
+bars("decode",[["Короткий запрос",e=>e.decode],["После промпта 188k",e=>e.decodeDeep]]);
+$("others").innerHTML="<thead><tr><th>Модель</th><th>Движок</th><th>Состояние</th><th>Промпт 8k / 30k</th><th>Генерация</th></tr></thead><tbody>"+R.others.map(o=>`<tr><th>${o.model}</th><td>${o.engine}</td><td>${o.state}</td><td>${o.prefill||"—"}</td><td>${o.decode||"—"}</td></tr>`).join("")+"</tbody>";
+const tip=$("tip"),show=(t,x,y)=>{tip.textContent=t;tip.style.opacity=1;tip.style.left=Math.min(x+12,innerWidth-tip.offsetWidth-8)+"px";tip.style.top=Math.max(8,y-40)+"px"},hide=()=>tip.style.opacity=0;
+document.addEventListener("pointermove",e=>{const t=e.target.closest("[data-tip]");t?show(t.dataset.tip,e.clientX,e.clientY):hide()});
+document.addEventListener("focusin",e=>{const t=e.target.closest("[data-tip]");if(t){const r=t.getBoundingClientRect();show(t.dataset.tip,r.left,r.top)}});document.addEventListener("focusout",hide);
+</script>
+</body>
+</html>

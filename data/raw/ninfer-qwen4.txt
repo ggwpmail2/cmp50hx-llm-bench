@@ -1,0 +1,13 @@
+500 tok 157.7 t/s
+500 tok 185.0 t/s
+500 tok 174.8 t/s
+avg 172.5076061573633
+500 tok 161.8 t/s
+500 tok 187.3 t/s
+500 tok 162.6 t/s
+avg 170.57461313423207
+4k: 8006 tok, first 2.9s -> prefill 2738 t/s
+15k: 29958 tok, first 10.2s -> prefill 2937 t/s
+30k: 59930 tok, first 20.3s -> prefill 2953 t/s
+cold: prompt 187475 tok, first 67.8s -> prefill 2764 t/s; decode 6 tok = 188.6 t/s; needle OK; answer: '73915'
+cached: prompt 187484 tok, first 0.8s -> prefill 233621 t/s; decode 240 tok = 144.5 t/s; needle OK; answer: 'Секретный код доступа: **73915**\n\n---\n\nЧто касается «подробного рассказа о проек'

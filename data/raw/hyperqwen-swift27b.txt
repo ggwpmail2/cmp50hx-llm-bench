@@ -1,0 +1,10 @@
+500 tok 66.3 t/s
+500 tok 163.6 t/s
+500 tok 72.7 t/s
+avg 100.85784882827893
+500 tok 70.1 t/s
+500 tok 151.0 t/s
+500 tok 79.4 t/s
+avg 100.15961522327638
+4k: 7995 tok, first 6.6s -> prefill 1217 t/s
+15k: 29947 tok, first 26.5s -> prefill 1132 t/s

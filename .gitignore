@@ -1,0 +1,6 @@
+__pycache__/
+agent/runs/
+agent/results.jsonl
+agent/xdg/data/
+agent/xdg/state/
+agent/xdg/cache/

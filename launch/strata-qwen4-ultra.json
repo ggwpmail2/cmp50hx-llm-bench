@@ -1,0 +1,61 @@
+{
+ "exe": "/root/dev/Strata-v0246/build-q4geo-sm75/strata",
+ "args": [
+  "--pack",
+  "/root/dev/Strata-data/packs/qwen4-35b-a3b/main/ultra-5ba5508f1268/pack",
+  "--native",
+  "/root/dev/Strata-data/packs/qwen4-35b-a3b/main/ultra-5ba5508f1268/Ultra.gguf",
+  "--native-dense-gguf",
+  "/root/dev/Strata-data/packs/qwen4-35b-a3b/main/ultra-5ba5508f1268/Ultra.gguf",
+  "--ple-gguf",
+  "/root/models-strata-qwen4/Qwen4-35B-A3B-PLE-Q4.gguf",
+  "--expert-profile",
+  "/root/dev/Strata-data/packs/qwen4-35b-a3b/main/ultra-5ba5508f1268/profile.bin",
+  "--ple-io",
+  "direct",
+  "--expert-cache",
+  "auto",
+  "--kv-grow",
+  "--prefill",
+  "8192",
+  "--kv",
+  "int8",
+  "--spec",
+  "2",
+  "--max-context",
+  "262144"
+ ],
+ "cwd": "/root/dev/Strata-v0246",
+ "tokenizer": "/root/dev/Strata-data/packs/qwen4-35b-a3b/main/ultra-5ba5508f1268/pack/tokenizer",
+ "model_name": "qwen4-35b-a3b-ultra",
+ "arch": "qwen4exp_q4_lite",
+ "log": "/root/bench-engines/strata-ultra-engine.log",
+ "lib_dirs": [
+  "/usr/local/cuda-12.9/bin",
+  "/usr/local/cuda-12.9/lib64"
+ ],
+ "port": 8085,
+ "drafting": "off",
+ "env": {
+  "STRATA_PREFILL_CPU_SHARE": "auto"
+ },
+ "effort": "high",
+ "thinking": "on",
+ "ui_thinking_written": "on",
+ "qwen4_mtp": "/root/dev/Strata-data/packs/qwen4-35b-a3b/main/ultra-5ba5508f1268/mtp/rt",
+ "qwen4_mtp_mode": "on",
+ "qwen4_mtp_spec": 2,
+ "gpu": [
+  0,
+  1
+ ],
+ "gpu_order": "as_given",
+ "gpus_asked": true,
+ "layer_split": "auto",
+ "host": "127.0.0.1",
+ "open_browser": false,
+ "shape_title": "Qwen Qwen4-35B-A3B",
+ "state_epoch": 2,
+ "undeclared_tool_calls": "call",
+ "api_key": "x"
+}
