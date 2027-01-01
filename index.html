@@ -90,21 +90,34 @@ tbody th{font-weight:600}
 .st small{display:block}
 .st .tr{margin:3px 0}.st .tr i{height:30px}
 .st .tr .num{font-size:clamp(17px,1.7vw,23px)}
+.jump{display:inline-block;margin-top:18px;font-weight:600}
+.g3{background:linear-gradient(180deg,#12301f 0,var(--mask) 320px);border-block:3px solid var(--e);scroll-margin-top:0}
+.g3 .key{margin-top:-14px}
+.g3 article+article{margin-top:clamp(44px,5vw,72px)}
+.g3 article>header{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px;margin-bottom:20px}
+.g3 h4{font-size:16px;font-weight:600;margin:0 0 14px}
+.g3 .cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(28px,5vw,72px)}
+.duo{display:grid;grid-template-columns:132px minmax(0,1fr);gap:12px;align-items:center;margin-top:14px;font-size:15px;color:var(--soft)}
+.duo .tr+.tr{margin-top:3px}
+.duo .tr i{height:16px}
+.duo .was i,.dot.was{background:transparent;box-shadow:inset 0 0 0 1.5px var(--c)}
+.duo .was b{color:var(--soft);font-weight:400}
+.duo em{font-style:normal;color:var(--c);font-weight:600;white-space:nowrap}
 .cav{columns:2;column-gap:56px;margin:0;padding:0;list-style:none;color:var(--soft);font-size:16px}
 .cav li{break-inside:avoid;padding:0 0 16px}
 .cond{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:22px}
 .cond b{display:block;font-size:20px;line-height:1.3}
 footer{padding:28px var(--wrap) 44px;color:var(--soft);font-size:15px;background:var(--mask)}
 #tip{position:fixed;z-index:5;pointer-events:none;background:var(--ink);color:#07130f;border-radius:8px;padding:8px 12px;font-size:14px;line-height:1.45;white-space:pre-line;opacity:0;font-variant-numeric:tabular-nums}
-@media(max-width:940px){.hg,.agent,.pair{grid-template-columns:minmax(0,1fr)}.kpi,.cond,nav{grid-template-columns:repeat(2,minmax(0,1fr))}nav a{margin:0}.quote{grid-template-columns:1fr auto;gap:8px 16px}.ticks{grid-column:1/-1;grid-row:2}}
-@media(max-width:640px){body{font-size:16px}.wait,.st{grid-template-columns:minmax(0,1fr)}.st{gap:10px}.cav{columns:1}.kpi div{padding:16px 0}.sw{display:flex}.sw button{flex:auto;padding:0 8px;font-size:15px}.ticks{gap:1px;height:36px}.chart text{font-size:22px}nav a b{font-size:16px}}
+@media(max-width:940px){.hg,.agent,.pair,.g3 .cols{grid-template-columns:minmax(0,1fr)}.kpi,.cond,nav{grid-template-columns:repeat(2,minmax(0,1fr))}nav a{margin:0}.quote{grid-template-columns:1fr auto;gap:8px 16px}.ticks{grid-column:1/-1;grid-row:2}}
+@media(max-width:640px){body{font-size:16px}.wait,.st{grid-template-columns:minmax(0,1fr)}.st{gap:10px}.duo{grid-template-columns:96px minmax(0,1fr)}.cav{columns:1}.kpi div{padding:16px 0}.sw{display:flex}.sw button{flex:auto;padding:0 8px;font-size:15px}.ticks{gap:1px;height:36px}.chart text{font-size:22px}nav a b{font-size:16px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
 <body>
 <main id="app"></main>
 <section class="alt"><h2>Стенд</h2><p>Одно железо для всех моделей. Как разблокировать карты, описано в <a href="https://github.com/ggwpmail2/cmp50hx-unlock-full-power">cmp50hx-unlock-full-power</a>.</p>
-<div class="cond"><div><b>2× CMP 50HX 20 ГБ</b><small>Turing, sm_75, включены 66 и 68 SM</small></div><div><b>215 Вт на карту</b><small>ядро до 1905 МГц, память 7600 МГц</small></div><div><b>PCIe 2.0 x16, P2P</b><small>карты обмениваются напрямую, если движок это умеет</small></div><div><b>Xeon E5-2673 v4</b><small>57 ГБ памяти в контейнере</small></div></div></section>
+<div class="cond"><div><b>2× CMP 50HX 20 ГБ</b><small>Turing, sm_75, включены 66 и 68 SM</small></div><div><b>215 Вт на карту</b><small>ядро до 1905 МГц, память 7600 МГц</small></div><div><b>PCIe 2.0 x16, P2P</b><small>основные графики и качество; замеры на PCIe 3.0 x16 стоят в отдельном разделе у каждой модели</small></div><div><b>Xeon E5-2673 v4</b><small>57 ГБ памяти в контейнере</small></div></div></section>
 <footer>Данные от <span id="upd"></span>. Скрипты, задачи, команды запуска и сырые логи: <a href="https://github.com/ggwpmail2/cmp50hx-llm-bench">github.com/ggwpmail2/cmp50hx-llm-bench</a></footer>
 <div id="tip" role="status"></div>
 <script src="data/results.js"></script>
@@ -137,18 +150,24 @@ function writing(r){const G=[["Код","модуль на Python","code"],["Об
 return `<section><h2>Как быстро отвечает</h2><p>Токенов в секунду, длиннее полоса — лучше.</p>${key(r)}${G.map(([a,b,k])=>`<div class="st"><div><h3>${a}</h3><small>${b}</small></div><div>${r.filter(e=>e[k]).map(e=>`<div class="tr" style="${C(e)}"><i style="width:calc((100% - 90px)*${e[k]/mx})"></i><span class="num">${f(e[k],0)}</span></div>`).join("")}</div></div>`).join("")}</section>`}
 function exact(r){const v=(x,u="")=>x==null?na:f(x)+u,rows=[...L.map(k=>[`Промпт ${k}, t/s`,e=>v(e.prefill[k])]),["Код, t/s",e=>v(e.code)],["Обычный текст, t/s",e=>v(e.prose)],["Генерация на 188k, t/s",e=>v(e.deep)],["Повтор промпта 188k из кеша",e=>v(e.cached," с")],["Запуск сервера",e=>v(e.start," с")],["Видеопамять, ГБ",e=>e.vram.map(x=>f(x,1)).join(" + ")]];
 return `<section class="alt"><h2>Точные цифры</h2><div class="scroll"><table><thead><tr><th></th>${r.map(e=>`<th style="${C(e)}"><i class="dot"></i>${e.engine}</th>`).join("")}</tr></thead><tbody>${rows.map(([l,g])=>`<tr><th>${l}</th>${r.map(e=>`<td>${g(e)}</td>`).join("")}</tr>`).join("")}</tbody></table></div></section>`}
+function gen3(m){const G=m.gen3;if(!G)return "";
+const P=L.map(k=>["Промпт "+k,x=>x&&x.prefill&&x.prefill[k]]),W=[["Код",x=>x&&x.code],["Обычный текст",x=>x&&x.prose],["На глубине 188k",x=>x&&x.deep]];
+const col=(t,rows,e)=>{const q=rows.filter(([,g])=>g(e.now)),mx=Math.max(...G.runs.flatMap(x=>rows.flatMap(([,g])=>[g(x.was)||0,g(x.now)||0])));
+return q.length?`<div><h4>${t}</h4>${q.map(([l,g])=>{const a=g(e.was),b=g(e.now),d=a?Math.round((b/a-1)*100):null,bar=(c,v,t)=>`<div class="tr ${c}"><i style="width:calc((100% - 128px)*${v/mx})"></i><b>${f(v,mx<400?1:0)}</b>${t}</div>`;
+return `<div class="duo"><span>${l}</span><div>${a?bar("was",a,""):""}${bar("",b,d==null?"":`<em>${d>0?"+":d<0?"−":""}${Math.abs(d)} %</em>`)}</div></div>`}).join("")}</div>`:""};
+return `<section class="g3" id="${m.id}/pcie3"><h2>${G.title}</h2><p>${G.text}</p><ul class="key" style="--c:var(--ink)"><li><i class="dot was"></i>PCIe 2.0 x16</li><li><i class="dot"></i>PCIe 3.0 x16</li><li>токенов в секунду, больше — лучше</li></ul>${G.runs.map(e=>`<article style="${C(e)}"><header><h3>${e.engine}</h3><small>${e.note}</small></header><div class="cols">${col("Чтение промпта",P,e)}${col("Генерация",W,e)}</div></article>`).join("")}</section>`}
 const notes=m=>m.notes.length?`<section><h2>На что смотреть с осторожностью</h2><ul class="cav" style="margin-top:28px">${m.notes.map(n=>`<li>${n}</li>`).join("")}</ul></section>`:"";
 function pick(e){const D=document.documentElement;D.style.setProperty("--e",`var(--s${e.slot})`);
 document.querySelectorAll(".sw button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.e===e.engine));
 const u=e.vram||[0,0];$("hero").classList.toggle("idle",!e.vram);
 document.querySelectorAll(".fill").forEach(c=>c.style.transform=`scaleY(${Math.max(0,Math.min(1,u[c.dataset.g]/2-(9-c.dataset.k)))})`);
 [0,1].forEach(i=>{document.querySelector(`[data-v="${i}"]`).textContent=e.vram?f(u[i],1):"—";document.querySelector(`[data-p="${i}"]`).textContent=e.vram?`свободно ${f(20-u[i],1)} ГБ`:"ещё не измерено"});
-$("sub").textContent=[e.engine,e.version,e.quant].filter(Boolean).join(", ");
+$("sub").textContent=[e.engine,e.version,e.quant,e.prefill&&"PCIe 2.0"].filter(Boolean).join(", ");
 if($("kpi"))$("kpi").innerHTML=kpi(e)}
-function render(){const m=R.models.find(x=>"#"+x.id===location.hash)||R.models[0],r=m.runs.filter(e=>e.prefill),sel=m.runs.find(e=>e.best)||m.runs[0];
-$("app").innerHTML=`<section class="hero" id="hero"><nav aria-label="Модель">${R.models.map(x=>`<a href="#${x.id}"${x===m?' aria-current="page"':""}><b>${x.name}</b><span>${x.state}</span></a>`).join("")}</nav><div class="hg"><div><h1>${m.title}</h1><p>${m.text}</p>${r.length>1?`<div class="sw" role="group" aria-label="Движок">${r.map(e=>`<button data-e="${e.engine}">${e.engine}</button>`).join("")}</div>`:""}<p class="sub" id="sub"></p></div><div><div class="cards">${card("GPU0",0)}${card("GPU1",1)}</div><p style="margin-top:14px"><small>Сколько видеопамяти занимает модель. Один чип на рисунке — 2 ГБ.</small></p></div></div></section>${r.length?'<div class="kpi" id="kpi"></div>':""}`+setup(m)+(r.length?agent(r.filter(e=>e.fails))+quotes(r)+reading(r)+writing(r)+exact(r):"")+notes(m);
+function render(){const m=R.models.find(x=>x.id===location.hash.slice(1).split("/")[0])||R.models[0],r=m.runs.filter(e=>e.prefill),sel=m.runs.find(e=>e.best)||m.runs[0];
+$("app").innerHTML=`<section class="hero" id="hero"><nav aria-label="Модель">${R.models.map(x=>`<a href="#${x.id}"${x===m?' aria-current="page"':""}><b>${x.name}</b><span>${x.state}</span></a>`).join("")}</nav><div class="hg"><div><h1>${m.title}</h1><p>${m.text}</p>${r.length>1?`<div class="sw" role="group" aria-label="Движок">${r.map(e=>`<button data-e="${e.engine}">${e.engine}</button>`).join("")}</div>`:""}<p class="sub" id="sub"></p>${m.gen3?`<a class="jump" href="#${m.id}/pcie3">Замеры на PCIe 3.0</a>`:""}</div><div><div class="cards">${card("GPU0",0)}${card("GPU1",1)}</div><p style="margin-top:14px"><small>Сколько видеопамяти занимает модель. Один чип на рисунке — 2 ГБ.</small></p></div></div></section>${r.length?'<div class="kpi" id="kpi"></div>':""}`+setup(m)+(r.length?agent(r.filter(e=>e.fails))+quotes(r)+reading(r)+writing(r)+exact(r)+gen3(m):"")+notes(m);
 document.querySelectorAll(".sw button").forEach(b=>b.onclick=()=>pick(r.find(e=>e.engine===b.dataset.e)));
-pick(sel);document.title=m.name+" на двух CMP 50HX"}
+pick(sel);document.title=m.name+" на двух CMP 50HX";const g=$(location.hash.slice(1));if(g&&g.matches(".g3"))g.scrollIntoView()}
 $("upd").textContent=R.updated.split("-").reverse().join(".");
 document.addEventListener("click",e=>{const a=e.target.closest("nav a");if(!a||e.metaKey||e.ctrlKey||e.shiftKey)return;e.preventDefault();history.pushState(null,"",a.getAttribute("href"));render();document.querySelector("nav [aria-current]").focus({preventScroll:true})});
 addEventListener("popstate",render);addEventListener("hashchange",render);render();

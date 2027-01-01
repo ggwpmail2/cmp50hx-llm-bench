@@ -1,0 +1,19 @@
+500 tok 159.8 t/s
+500 tok 193.9 t/s
+500 tok 178.4 t/s
+avg 177.38686650007455
+500 tok 171.0 t/s
+500 tok 198.3 t/s
+500 tok 180.6 t/s
+avg 183.3231976660411
+500 tok 173.2 t/s
+500 tok 197.5 t/s
+500 tok 179.2 t/s
+avg 183.2853686991714
+4k: 7978 tok, first 2.7s -> prefill 2985 t/s
+15k: 30035 tok, first 9.7s -> prefill 3081 t/s
+30k: 59886 tok, first 19.7s -> prefill 3047 t/s
+gpu0 rx max 2782 avg 1534 tx max 2926 MB/s
+gpu1 rx max 2832 avg 1482 tx max 2843 MB/s
+cold: prompt 187523 tok, first 65.6s -> prefill 2857 t/s; decode 6 tok = 206.7 t/s; needle OK
+cached: prompt 187532 tok, first 0.6s -> prefill 293992 t/s; decode 234 tok = 156.7 t/s; needle OK

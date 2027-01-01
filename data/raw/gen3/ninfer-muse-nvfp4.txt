@@ -1,0 +1,17 @@
+12239 MiB
+12139 MiB
+500 tok 40.1 t/s
+500 tok 58.9 t/s
+500 tok 39.4 t/s
+avg 46.10749086624933
+500 tok 39.6 t/s
+500 tok 48.6 t/s
+500 tok 39.1 t/s
+avg 42.44004270362841
+8k: 7935 tok, first 5.6s -> prefill 1408 t/s
+30k: 29982 tok, first 21.6s -> prefill 1385 t/s
+60k: 59800 tok, first 46.6s -> prefill 1284 t/s
+gpu0 rx max 5323 avg 2475 tx max 5914 MB/s
+gpu1 rx max 5055 avg 2065 tx max 6879 MB/s
+cold: prompt 187064 tok, first 197.8s -> prefill 946 t/s; decode 54 tok = 34.2 t/s; needle OK
+cached: prompt 187072 tok, first 1.7s -> prefill 108345 t/s; decode 425 tok = 22.8 t/s; needle OK

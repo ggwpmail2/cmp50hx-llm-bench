@@ -1,0 +1,13 @@
+500 tok 59.7 t/s
+500 tok 80.7 t/s
+500 tok 58.5 t/s
+avg 66.30725170216958
+500 tok 53.2 t/s
+500 tok 98.2 t/s
+500 tok 54.5 t/s
+avg 68.63964670957267
+8k: 7935 tok, first 2.3s -> prefill 3496 t/s
+30k: 29982 tok, first 9.0s -> prefill 3331 t/s
+60k: 59800 tok, first 19.7s -> prefill 3036 t/s
+cold: prompt 187064 tok, first 86.9s -> prefill 2153 t/s; decode 54 tok = 193.6 t/s; needle OK
+cached: prompt 187072 tok, first 2.0s -> prefill 94903 t/s; decode 812 tok = 48.2 t/s; needle OK

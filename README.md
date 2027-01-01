@@ -19,6 +19,18 @@
 | Muse Glimmer 1.5 30B INT4 | vLLM 0.36.0 с патчами | готово |
 | Muse Glimmer 1.5 30B OrbitQuant 4 бита | NInfer 2026-12-30.2, одна карта | готово |
 
+## PCIe 3.0
+
+Таблица выше и основные графики сняты на PCIe 2.0 x16. 2027-01-01 карты переведены на PCIe 3.0 x16 ([как это сделано](https://github.com/ggwpmail2/cmp50hx-unlock-full-power/tree/master/gen3)). Повторные замеры скорости стоят на странице отдельным разделом: [Qwen4](https://ggwpmail2.github.io/cmp50hx-llm-bench/#qwen4/pcie3), [Qwen3.8-27B](https://ggwpmail2.github.io/cmp50hx-llm-bench/#swift27/pcie3), [Muse Glimmer](https://ggwpmail2.github.io/cmp50hx-llm-bench/#muse/pcie3). Качество на PCIe 3.0 заново не проверяли.
+
+| Модель и движок | Промпт 60k, t/s | Код, t/s |
+|---|---|---|
+| Muse Glimmer, weicj, две карты | 2415 → 3036 (+26 %) | 72 → 89 (+24 %) |
+| Qwen3.8-27B с opencode, HyperQwen, две карты | 1053 → 1247 (+18 %) | 170 → 177 (+5 %) |
+| Qwen4, NInfer, две карты | 3057 → 3058 | 189 → 196 (+4 %) |
+| Muse Glimmer STQ, NInfer, одна карта | 928 → 930 | 77 → 75 |
+| Muse Glimmer NVFP4, NInfer, две карты | 1284, на PCIe 2.0 не измеряли | 54 |
+
 ## Состав
 
 - `bench/dec.py`: генерация, три промпта по 500 токенов.
@@ -28,7 +40,7 @@
 - `agent/`: восемь задач для opencode со скрытыми тестами.
 - `patches/`: наши патчи vLLM под Turing.
 - `launch/`: команды и конфиги запуска. Пути в них указаны для нашего сервера.
-- `data/raw/`: сырой вывод. `data/results.js`: данные страницы: список моделей, у каждой свои движки, кванты и результаты.
+- `data/raw/`: сырой вывод, в `data/raw/gen3/` — замеры на PCIe 3.0. `data/results.js`: данные страницы: список моделей, у каждой свои движки, кванты и результаты.
 
 ## Запуск
 

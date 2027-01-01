@@ -1,0 +1,16 @@
+500 tok 90.3 t/s
+500 tok 165.6 t/s
+500 tok 93.4 t/s
+avg 116.452768145333
+500 tok 87.8 t/s
+500 tok 188.7 t/s
+500 tok 80.3 t/s
+avg 118.91833007425636
+4k: 7967 tok, first 5.3s -> prefill 1500 t/s
+15k: 30024 tok, first 21.6s -> prefill 1388 t/s
+30k: 59875 tok, first 48.0s -> prefill 1247 t/s
+gpu0 rx max 5707 avg 2499.35 MB/s
+gpu1 rx max 5498 avg 2492.95 MB/s
+cold: prompt 187516 tok, first 214.4s -> prefill 875 t/s; decode 6 tok = 1911.3 t/s; needle OK
+cached: prompt 187525 tok, first 1.0s -> prefill 181240 t/s; decode 300 tok = 55.3 t/s; needle OK
+{"gen": 169.4, "gen_out": 700, "edit": 194.0, "edit_out": 900, "pp4k": 1480, "pp4k_in": 8592, "pp32k": 1209, "pp32k_in": 69105, "label": "gen3"}
