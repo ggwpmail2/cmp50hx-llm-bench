@@ -21,13 +21,13 @@
 
 ## PCIe 3.0
 
-Таблица выше и основные графики сняты на PCIe 2.0 x16. 2027-01-01 карты переведены на PCIe 3.0 x16 ([как это сделано](https://github.com/ggwpmail2/cmp50hx-unlock-full-power/tree/master/gen3)). Повторные замеры скорости стоят на странице отдельным разделом: [Qwen4](https://ggwpmail2.github.io/cmp50hx-llm-bench/#qwen4/pcie3), [Qwen3.8-27B](https://ggwpmail2.github.io/cmp50hx-llm-bench/#swift27/pcie3), [Muse Glimmer](https://ggwpmail2.github.io/cmp50hx-llm-bench/#muse/pcie3). Качество на PCIe 3.0 заново не проверяли.
+Качество и скорость всех движков сняты на PCIe 2.0 x16. 2027-01-01 карты переведены на PCIe 3.0 x16 ([как это сделано](https://github.com/ggwpmail2/cmp50hx-unlock-full-power/tree/master/gen3)). Скорость перемерили. На странице её показывает переключатель «PCIe 2.0 / PCIe 3.0», прямые ссылки: [Qwen4](https://ggwpmail2.github.io/cmp50hx-llm-bench/#qwen4/pcie3), [Qwen3.8-27B](https://ggwpmail2.github.io/cmp50hx-llm-bench/#swift27/pcie3), [Muse Glimmer](https://ggwpmail2.github.io/cmp50hx-llm-bench/#muse/pcie3). Качество на PCIe 3.0 заново не проверяли.
 
 | Модель и движок | Промпт 60k, t/s | Код, t/s |
 |---|---|---|
 | Muse Glimmer, weicj, две карты | 2415 → 3036 (+26 %) | 72 → 89 (+24 %) |
 | Qwen3.8-27B с opencode, HyperQwen, две карты | 1053 → 1247 (+18 %) | 170 → 177 (+5 %) |
-| Qwen4, NInfer, две карты | 3057 → 3058 | 189 → 196 (+4 %) |
+| Qwen4, NInfer, две карты | 3057 → 3058 | 186 → 196 (+5 %) |
 | Muse Glimmer STQ, NInfer, одна карта | 928 → 930 | 77 → 75 |
 | Muse Glimmer NVFP4, NInfer, две карты | 1284, на PCIe 2.0 не измеряли | 54 |
 
