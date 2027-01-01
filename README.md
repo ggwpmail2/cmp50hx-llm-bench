@@ -21,9 +21,7 @@
 
 ## PCIe 3.0
 
-Шина стала вдвое быстрее. Muse и Qwen3.8 на двух картах читают промпт на 18–26 % быстрее (60k токенов), Qwen4 и модель на одной карте почти не изменились. Сводка стоит на странице сразу под главными цифрами.
-
-Качество и скорость всех движков сняты на PCIe 2.0 x16. 2027-01-01 карты переведены на PCIe 3.0 x16 ([как это сделано](https://github.com/ggwpmail2/cmp50hx-unlock-full-power/tree/master/gen3)). Скорость перемерили. На странице её показывает переключатель «PCIe 2.0 / PCIe 3.0», прямые ссылки: [Qwen4](https://ggwpmail2.github.io/cmp50hx-llm-bench/#qwen4/pcie3), [Qwen3.8-27B](https://ggwpmail2.github.io/cmp50hx-llm-bench/#swift27/pcie3), [Muse Glimmer](https://ggwpmail2.github.io/cmp50hx-llm-bench/#muse/pcie3). Качество на PCIe 3.0 заново не проверяли.
+Таблица выше и вкладки моделей сняты на PCIe 2.0 x16. 2027-01-01 карты перевели на PCIe 3.0 x16 ([как это сделано](https://github.com/ggwpmail2/cmp50hx-unlock-full-power/tree/master/gen3)) и перемерили часть движков. Эти замеры стоят отдельно, на вкладке [PCIe 3.0](https://ggwpmail2.github.io/cmp50hx-llm-bench/#pcie3), данные в `data/pcie3.js`. Качество на PCIe 3.0 не проверяли.
 
 | Модель и движок | Промпт 60k, t/s | Код, t/s |
 |---|---|---|
