@@ -1,0 +1,5 @@
+## g1-d7-chunk2048 | --device 1 --kv-dtype int8 --spec dflash2 --draft-tokens 7 --prefill-chunk 2048
+0, 18643 MiB;1, 18645 MiB;
+8k: 7935 tok, first 6.7s -> prefill 1190 t/s
+30k: 29982 tok, first 28.1s -> prefill 1066 t/s
+60k: 59800 tok, first 64.1s -> prefill 933 t/s

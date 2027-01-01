@@ -1,0 +1,5 @@
+## g0-d4 | --device 0 --kv-dtype int8 --spec dflash2 --draft-tokens 4
+0, 18635 MiB;1, 18665 MiB;
+500 tok 62.9 t/s 500 tok 83.9 t/s 500 tok 60.0 t/s avg 68.91835312778032 
+500 tok 60.2 t/s 500 tok 83.7 t/s 500 tok 57.0 t/s avg 66.95855453562042 
+500 tok 55.4 t/s 500 tok 81.7 t/s 500 tok 61.7 t/s avg 66.24490329410774 

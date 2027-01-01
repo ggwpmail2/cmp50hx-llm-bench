@@ -1,0 +1,6 @@
+Meeting analysis, closed text, only totals are published
+NVFP4 two cards, --prefill-cublas --prefill-chunk 4096 --draft-tokens 5
+run 1: 146 s, quotes 20, verbatim 20
+run 2: 224 s, quotes 27, verbatim 27
+run 3: 152 s, quotes 25, verbatim 25
+STQ one card, --draft-tokens 5: not finished

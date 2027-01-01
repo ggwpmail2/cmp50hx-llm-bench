@@ -1,5 +1,5 @@
 window.RESULTS = {
-  updated: "2026-12-30",
+  updated: "2027-01-02",
   tasks: ["shop", "ttlcache", "duration", "todo", "ratelimit", "tsfix", "legacy", "jobqueue"],
   models: [
     {

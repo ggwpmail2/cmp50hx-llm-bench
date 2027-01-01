@@ -1,0 +1,16 @@
+## d7 | --devices 0,1 --tensor-parallel --tensor-parallel-transport host --spec dflash2 --kv-dtype int8 --draft-tokens 7
+0, 12231 MiB;1, 12127 MiB;
+2027-01-01 18:07:52.222  WARN  engine | Recalibrate stale device routes: 334 keys skipped
+2027-01-01 18:07:52.272  WARN  engine | Recalibrate stale device routes: 332 keys skipped
+2027-01-01 18:07:53.446  INFO  engine | Muse Glimmer: 1 sequence(s), prompt chunks of 2048 tokens, int8 KV 2136 MiB, workspace 3176 MiB
+2027-01-01 18:07:53.446  INFO  engine | Muse Glimmer: tensor parallel over 2 devices (host exchange); GPU 0: KV heads 0-0, MLP rows 0-9983, head rows 0-101375; GPU 1: KV heads 1-1, MLP rows 9984-19967, head rows 101376-202111
+2027-01-01 18:07:53.446  INFO  engine | Muse Glimmer: DFlash2 drafter, up to 7 drafts a round; weights 2117 MiB, ring, features and workspace 761 MiB, divided over the devices
+500 tok 58.3 t/s 500 tok 103.0 t/s 500 tok 56.1 t/s avg 72.49753789466178 
+500 tok 57.5 t/s 500 tok 95.5 t/s 500 tok 60.2 t/s avg 71.0585829531047 
+8k: 7935 tok, first 5.6s -> prefill 1416 t/s
+30k: 29982 tok, first 21.6s -> prefill 1388 t/s
+60k: 59800 tok, first 46.5s -> prefill 1287 t/s
+gpu0 rx max 5248 avg 3891 MB/s, sm util avg 99
+gpu1 rx max 5264 avg 3887 MB/s, sm util avg 99
+      1 2027-01-01 18:07:52.222  WARN  engine | Recalibrate stale device routes: 334 keys skipped
+      1 2027-01-01 18:07:52.272  WARN  engine | Recalibrate stale device routes: 332 keys skipped

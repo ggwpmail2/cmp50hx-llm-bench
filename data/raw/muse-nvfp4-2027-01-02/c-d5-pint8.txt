@@ -1,0 +1,18 @@
+## c-d5-pint8 | --devices 0,1 --tensor-parallel --tensor-parallel-transport host --spec dflash2 --kv-dtype int8 --prefill-cublas --draft-tokens 5 --tensor-parallel-prompt-partials int8
+0, 12363 MiB;1, 12265 MiB;
+2027-01-01 19:03:56.161  WARN  engine | Recalibrate stale device routes: 334 keys skipped
+2027-01-01 19:03:56.211  WARN  engine | Recalibrate stale device routes: 332 keys skipped
+2027-01-01 19:03:57.778  INFO  engine | Muse Glimmer: 1 sequence(s), prompt chunks of 2048 tokens, int8 KV 2136 MiB, workspace 3449 MiB
+2027-01-01 19:03:57.778  INFO  engine | Muse Glimmer: tensor parallel over 2 devices (host exchange); GPU 0: KV heads 0-0, MLP rows 0-9983, head rows 0-101119; GPU 1: KV heads 1-1, MLP rows 9984-19967, head rows 101120-202111
+2027-01-01 19:03:57.778  INFO  engine | Muse Glimmer: DFlash2 drafter, up to 5 drafts a round; weights 2117 MiB, ring, features and workspace 761 MiB, divided over the devices
+500 tok 59.3 t/s 500 tok 90.8 t/s 500 tok 61.3 t/s avg 70.48630222156909 
+500 tok 60.5 t/s 500 tok 91.1 t/s 500 tok 61.5 t/s avg 71.03785296238881 
+8k: 7935 tok, first 3.5s -> prefill 2252 t/s
+30k: 29982 tok, first 14.2s -> prefill 2113 t/s
+60k: 59800 tok, first 32.0s -> prefill 1868 t/s
+gpu0 rx max 9442 avg 7375 MB/s, sm util avg 98
+gpu1 rx max 9264 avg 6729 MB/s, sm util avg 98
+cold: prompt 187064 tok, first 152.9s -> prefill 1224 t/s; decode 54 tok = 50.8 t/s; needle OK; answer: '73915'
+cached: prompt 187072 tok, first 1.4s -> prefill 137420 t/s; decode 434 tok = 33.3 t/s; needle OK; answer: 'Секретный код доступа, указанный в самом начале документа:\n\n**73915**\n\nДалее в д'
+      1 2027-01-01 19:03:56.161  WARN  engine | Recalibrate stale device routes: 334 keys skipped
+      1 2027-01-01 19:03:56.211  WARN  engine | Recalibrate stale device routes: 332 keys skipped

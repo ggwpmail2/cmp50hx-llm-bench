@@ -1,0 +1,5 @@
+## g1-d7-fastkernel | --device 1 --kv-dtype int8 --spec dflash2 --draft-tokens 7 --fast-prefill-kernel
+0, 18679 MiB;1, 18645 MiB;
+8k: 7935 tok, first 6.7s -> prefill 1192 t/s
+30k: 29982 tok, first 28.2s -> prefill 1065 t/s
+60k: 59800 tok, first 64.1s -> prefill 933 t/s

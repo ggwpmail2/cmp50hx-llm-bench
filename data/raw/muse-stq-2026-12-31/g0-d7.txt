@@ -1,0 +1,8 @@
+## g0-d7 | --device 0 --kv-dtype int8 --spec dflash2 --draft-tokens 7
+0, 18637 MiB;1, 18655 MiB;
+8k: 7935 tok, first 6.6s -> prefill 1199 t/s
+30k: 29982 tok, first 28.3s -> prefill 1061 t/s
+60k: 59800 tok, first 64.9s -> prefill 922 t/s
+500 tok 53.1 t/s 500 tok 81.0 t/s 500 tok 58.0 t/s avg 64.03123336043133 
+500 tok 60.5 t/s 500 tok 92.6 t/s 500 tok 60.2 t/s avg 71.09489514822451 
+500 tok 55.4 t/s 500 tok 87.4 t/s 500 tok 54.9 t/s avg 65.92989773397854 

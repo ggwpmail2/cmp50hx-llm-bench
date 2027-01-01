@@ -1,0 +1,5 @@
+## g0-d7-minp05 | --device 0 --kv-dtype int8 --spec dflash2 --draft-tokens 7 --draft-min-p 0.5
+0, 18637 MiB;1, 18663 MiB;
+500 tok 57.6 t/s 500 tok 85.4 t/s 500 tok 58.8 t/s avg 67.25724154500826 
+500 tok 57.9 t/s 500 tok 97.0 t/s 500 tok 56.4 t/s avg 70.43983933838042 
+500 tok 57.4 t/s 500 tok 87.7 t/s 500 tok 59.6 t/s avg 68.21928402973913 

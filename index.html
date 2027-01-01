@@ -24,7 +24,7 @@ b{font-weight:600}
 .num{font-family:var(--d);font-weight:600;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
 :focus-visible{outline:3px solid var(--ink);outline-offset:2px}
 .hero{background:radial-gradient(90% 110% at 78% 55%,#1a4a30 0,#0c1f18 48%,var(--bg) 100%);padding-block:28px clamp(36px,4vw,60px)}
-nav{display:grid;grid-template-columns:repeat(5,1fr);border-bottom:1px solid var(--line);margin-bottom:clamp(32px,4.4vw,60px)}
+nav{display:grid;grid-template-columns:repeat(6,1fr);border-bottom:1px solid var(--line);margin-bottom:clamp(32px,4.4vw,60px)}
 nav a{padding:14px 16px 16px 0;text-decoration:none;color:var(--soft);border-bottom:3px solid transparent;margin-bottom:-2px;transition:color .2s}
 nav a b{display:block;font-size:18px;line-height:1.3}
 nav a span{font-size:14px}
@@ -109,11 +109,12 @@ tbody th{font-weight:600}
 .duo em{font-style:normal;color:var(--c);font-weight:600;white-space:nowrap}
 .cav{columns:2;column-gap:56px;margin:0;padding:0;list-style:none;color:var(--soft);font-size:16px}
 .cav li{break-inside:avoid;padding:0 0 16px}
+.exp h2{margin-top:8px}.exp .cav{margin-top:32px}.exp .pair{margin-top:28px}.exp .pair p{margin:8px 0 0}
 .cond{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:22px}
 .cond b{display:block;font-size:20px;line-height:1.3}
 footer{padding:28px var(--wrap) 44px;color:var(--soft);font-size:15px;background:var(--mask)}
 #tip{position:fixed;z-index:5;pointer-events:none;background:var(--ink);color:#07130f;border-radius:8px;padding:8px 12px;font-size:14px;line-height:1.45;white-space:pre-line;opacity:0;font-variant-numeric:tabular-nums}
-@media(max-width:940px){.hg,.agent,.pair,.g3 .cols{grid-template-columns:minmax(0,1fr)}.kpi,.cond,nav{grid-template-columns:repeat(2,minmax(0,1fr))}nav a{margin:0}nav a:last-child{grid-column:1/-1}.quote{grid-template-columns:1fr auto;gap:8px 16px}.ticks{grid-column:1/-1;grid-row:2}}
+@media(max-width:940px){.hg,.agent,.pair,.g3 .cols{grid-template-columns:minmax(0,1fr)}.kpi,.cond,nav{grid-template-columns:repeat(2,minmax(0,1fr))}nav a{margin:0}.quote{grid-template-columns:1fr auto;gap:8px 16px}.ticks{grid-column:1/-1;grid-row:2}}
 @media(max-width:640px){body{font-size:16px}.wait,.st{grid-template-columns:minmax(0,1fr)}.st{gap:10px}.duo{grid-template-columns:96px minmax(0,1fr)}.cav{columns:1}.kpi div{padding:16px 0}.sw{display:flex}.sw button{flex:auto;padding:0 8px;font-size:15px}.ticks{gap:1px;height:36px}.chart text{font-size:22px}nav a b{font-size:16px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -126,6 +127,7 @@ footer{padding:28px var(--wrap) 44px;color:var(--soft);font-size:15px;background
 <div id="tip" role="status"></div>
 <script src="data/results.js"></script>
 <script src="data/pcie3.js"></script>
+<script src="data/experiments.js"></script>
 <script>{
 const R=RESULTS,$=i=>document.getElementById(i),L=["8k","30k","60k","188k"],C=e=>`--c:var(--s${e.slot})`;
 const f=(x,n)=>x.toLocaleString("ru-RU",n==null?{maximumFractionDigits:1}:{minimumFractionDigits:n,maximumFractionDigits:n}),na="<small>не измерено</small>";
@@ -158,12 +160,15 @@ return `<section class="alt"><h2>Точные цифры</h2><div class="scroll"
 const gcell=(l,a,b)=>{const d=Math.round((b/a-1)*100);return `<div><small class="lb">${l}</small><span class="num ${d<3?"z":""}">${d>0?"+":d<0?"−":""}${Math.abs(d)} %</span><small>${f(a,0)} → ${f(b,0)} t/s</small></div>`};
 const busx=()=>`<div class="busx">${[["Из памяти компьютера в карту",6.25,12.04],["Из карты в память компьютера",6.7,12.9]].map(([t,a,b])=>`<div><h3>${t}</h3>${[["PCIe 2.0",a,"was"],["PCIe 3.0",b,""]].map(([l,v,c])=>`<div class="ln ${c}"><span>${l}</span><div class="tr"><i style="width:calc((100% - 96px)*${v/13})"></i><b>${f(v,1)} ГБ/с</b></div></div>`).join("")}</div>`).join("")}</div>`;
 const G3=PCIE3.runs,top=k=>Math.max(...G3.filter(e=>e.was).map(e=>Math.round((k(e.now)/k(e.was)-1)*100)));
-const nav=c=>`<nav aria-label="Разделы">${R.models.map(x=>`<a href="#${x.id}"${x===c?' aria-current="page"':""}><b>${x.name}</b><span>${x.state}</span></a>`).join("")}<a href="#pcie3"${c?"":' aria-current="page"'}><b>PCIe 3.0</b><span>отдельные замеры</span></a></nav>`;
+const nav=(c,p)=>`<nav aria-label="Разделы">${R.models.map(x=>`<a href="#${x.id}"${x===c?' aria-current="page"':""}><b>${x.name}</b><span>${x.state}</span></a>`).join("")}<a href="#pcie3"${p==="pcie3"?' aria-current="page"':""}><b>PCIe 3.0</b><span>отдельные замеры</span></a><a href="#experiments"${p==="exp"?' aria-current="page"':""}><b>Эксперименты</b><span>что пробовали</span></a></nav>`;
+function experiments(){const E=EXPERIMENTS;return `<section class="hero">${nav(null,"exp")}<div class="hg"><div><h1>Эксперименты</h1><p>Что и когда пробовали, к чему пришли и на чём остановились. Новые сверху.</p></div></div></section>
+${E.items.map((x,i)=>`<section id="experiments/${x.id}" class="exp${i%2?"":" alt"}" style="--c:var(--s${x.slot})"><small>${x.date}, ${x.state}</small><h2>${x.title}</h2><p>${x.tried}</p>${x.rows?`<div class="scroll"><table><thead><tr>${x.head.map(h=>`<th>${h}</th>`).join("")}</tr></thead><tbody>${x.rows.map(w=>`<tr><th>${w[0]}${w[x.head.length]?'<span class="tag">лучший</span>':""}</th>${w.slice(1,x.head.length).map(v=>`<td>${v}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`:""}<ul class="cav">${x.points.map(p=>`<li>${p}</li>`).join("")}</ul><div class="pair"><div><h3>К чему пришли</h3><p>${x.result}</p></div><div><h3>На чём остановились</h3><p>${x.left}</p></div></div></section>`).join("")}
+<section class="${E.items.length%2?"":"alt"}"><h2>Что дальше</h2><p>${E.next}</p></section>`}
 function pcie3(){const P=L.map(k=>["Промпт "+k,x=>x&&x.prefill[k]]),W=[["Код",x=>x&&x.code],["Обычный текст",x=>x&&x.prose],["После промпта 188k",x=>x&&x.deep]];
 const col=(t,rows,e)=>{const mx=Math.max(...rows.flatMap(([,g])=>[g(e.was)||0,g(e.now)]));
 return `<div><h4>${t}</h4>${rows.map(([l,g])=>{const a=g(e.was),b=g(e.now),d=a?Math.round((b/a-1)*100):null,bar=(c,v,t)=>`<div class="tr ${c}"><i style="width:calc((100% - 128px)*${v/mx})"></i><b>${f(v,mx<400?1:0)}</b>${t}</div>`;
 return `<div class="duo"><span>${l}</span><div>${a?bar("was",a,""):""}${bar("",b,d==null?"":`<em>${d>0?"+":d<0?"−":""}${Math.abs(d)} %</em>`)}</div></div>`}).join("")}</div>`};
-return `<section class="hero">${nav()}<div class="hg"><div><h1>Что дал PCIe 3.0</h1><p>1 января 2027 карты перевели с PCIe 2.0 на 3.0, и шина стала вдвое быстрее. Выигрывают модели, которые поделены между двумя картами и постоянно обмениваются данными. Перемерили только часть движков, поэтому эти замеры стоят отдельно. На остальных вкладках всё снято на PCIe 2.0.</p></div>${busx()}</div></section>
+return `<section class="hero">${nav(null,"pcie3")}<div class="hg"><div><h1>Что дал PCIe 3.0</h1><p>1 января 2027 карты перевели с PCIe 2.0 на 3.0, и шина стала вдвое быстрее. Выигрывают модели, которые поделены между двумя картами и постоянно обмениваются данными. Перемерили только часть движков, поэтому эти замеры стоят отдельно. На остальных вкладках всё снято на PCIe 2.0.</p></div>${busx()}</div></section>
 <div class="kpi">${[["6 → 12 ГБ/с","скорость шины в каждую карту"],[`до +${top(x=>x.prefill["60k"])} %`,"быстрее читает промпт на 60k токенов"],[`до +${top(x=>x.code)} %`,"быстрее пишет код"],[`до +${top(x=>x.prose)} %`,"быстрее пишет обычный текст"]].map(([a,b])=>`<div><span class="num">${a}</span><span>${b}</span></div>`).join("")}</div>
 <section><h2>Насколько быстрее стали модели</h2><p>Под процентом стоит скорость в токенах в секунду: было на PCIe 2.0 → стало на PCIe 3.0. Движок и параметры одни и те же.</p><div class="gx"><div class="gr hd3"><span>Модель</span><span>Читает промпт 60k</span><span>Пишет код</span><span>Пишет обычный текст</span></div>${G3.filter(e=>e.was).map(e=>`<div class="gr"><div><h3><a href="#pcie3/${e.id}">${e.name}</a></h3><small>${e.engine}</small><small class="vd">${e.verdict}</small></div>${gcell("Читает промпт 60k",e.was.prefill["60k"],e.now.prefill["60k"])}${gcell("Пишет код",e.was.code,e.now.code)}${gcell("Обычный текст",e.was.prose,e.now.prose)}</div>`).join("")}</div></section>
 <section class="alt g3"><h2>Все замеры на PCIe 3.0</h2><p>Токенов в секунду, длиннее полоса — лучше. Масштаб полос у каждой модели свой.</p><ul class="key" style="--c:var(--ink)"><li><i class="dot was"></i>PCIe 2.0 x16</li><li><i class="dot"></i>PCIe 3.0 x16</li></ul>${G3.map(e=>`<article id="pcie3/${e.id}" style="${C(e)}"><header><h3>${e.name}</h3><small>${e.engine}</small></header><div class="cols">${col("Чтение промпта",P,e)}${col("Генерация",W,e)}</div></article>`).join("")}</section>
@@ -176,7 +181,7 @@ document.querySelectorAll(".fill").forEach(c=>c.style.transform=`scaleY(${Math.m
 [0,1].forEach(i=>{document.querySelector(`[data-v="${i}"]`).textContent=e.vram?f(u[i],1):"—";document.querySelector(`[data-p="${i}"]`).textContent=e.vram?`свободно ${f(20-u[i],1)} ГБ`:"ещё не измерено"});
 $("sub").textContent=[e.engine,e.version,e.quant].filter(Boolean).join(", ");
 if($("kpi"))$("kpi").innerHTML=kpi(e)}
-function render(){const q=location.hash.slice(1).split("/");if(q.includes("pcie3")){document.documentElement.style.setProperty("--e","var(--s3)");$("app").innerHTML=pcie3();document.title="PCIe 3.0 на двух CMP 50HX";const a=$("pcie3/"+(q.find(x=>x&&x!=="pcie3")||""));a?a.scrollIntoView():scrollTo(0,0);return}
+function render(){const q=location.hash.slice(1).split("/");if(q[0]==="experiments"){document.documentElement.style.setProperty("--e","var(--s1)");$("app").innerHTML=experiments();document.title="Эксперименты на двух CMP 50HX";const a=q[1]&&$("experiments/"+q[1]);a?a.scrollIntoView():scrollTo(0,0);return}if(q.includes("pcie3")){document.documentElement.style.setProperty("--e","var(--s3)");$("app").innerHTML=pcie3();document.title="PCIe 3.0 на двух CMP 50HX";const a=$("pcie3/"+(q.find(x=>x&&x!=="pcie3")||""));a?a.scrollIntoView():scrollTo(0,0);return}
 const m=R.models.find(x=>x.id===location.hash.slice(1).split("/")[0])||R.models[0],r=m.runs.filter(e=>e.prefill),sel=m.runs.find(e=>e.best)||m.runs[0];
 $("app").innerHTML=`<section class="hero" id="hero">${nav(m)}<div class="hg"><div><h1>${m.title}</h1><p>${m.text}</p>${r.length>1?`<div class="sw" role="group" aria-label="Движок">${r.map(e=>`<button data-e="${e.engine}">${e.engine}</button>`).join("")}</div>`:""}<p class="sub" id="sub"></p></div><div><div class="cards">${card("GPU0",0)}${card("GPU1",1)}</div><p style="margin-top:14px"><small>Сколько видеопамяти занимает модель. Один чип на рисунке — 2 ГБ.</small></p></div></div></section>${r.length?'<div class="kpi" id="kpi"></div>':""}`+setup(m)+(r.length?agent(r.filter(e=>e.fails))+quotes(r)+reading(r)+writing(r)+exact(r):"")+notes(m);
 document.querySelectorAll(".sw button").forEach(b=>b.onclick=()=>pick(r.find(e=>e.engine===b.dataset.e)));

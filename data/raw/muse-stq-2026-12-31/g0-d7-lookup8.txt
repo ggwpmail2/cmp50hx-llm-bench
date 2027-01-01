@@ -1,0 +1,5 @@
+## g0-d7-lookup8 | --device 0 --kv-dtype int8 --spec dflash2 --draft-tokens 7 --lookup-ngram 8 --lookup-draft-tokens 15
+0, 18659 MiB;1, 18661 MiB;
+500 tok 57.6 t/s 500 tok 88.4 t/s 500 tok 61.5 t/s avg 69.16384786114334 
+500 tok 58.4 t/s 500 tok 84.6 t/s 500 tok 55.2 t/s avg 66.03417776020417 
+500 tok 57.0 t/s 500 tok 86.7 t/s 500 tok 54.2 t/s avg 65.97126926409804 

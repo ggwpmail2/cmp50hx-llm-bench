@@ -1,0 +1,86 @@
+## base | --devices 0,1 --tensor-parallel --tensor-parallel-transport host --spec dflash2 --kv-dtype int8
+0, 12239 MiB;1, 12139 MiB;
+2027-01-01 17:47:31.719  WARN  engine | Recalibrate stale device routes: 338 keys skipped
+2027-01-01 17:47:31.928  WARN  engine | Recalibrate stale device routes: 336 keys skipped
+2027-01-01 17:47:33.374  INFO  engine | Muse Glimmer: 1 sequence(s), prompt chunks of 2048 tokens, int8 KV 2136 MiB, workspace 3192 MiB
+2027-01-01 17:47:33.374  INFO  engine | Muse Glimmer: tensor parallel over 2 devices (host exchange); GPU 0: KV heads 0-0, MLP rows 0-9983, head rows 0-101119; GPU 1: KV heads 1-1, MLP rows 9984-19967, head rows 101120-202111
+2027-01-01 17:47:33.374  INFO  engine | Muse Glimmer: DFlash2 drafter, up to 15 drafts a round; weights 2117 MiB, ring, features and workspace 761 MiB, divided over the devices
+idle start
+10s 0, P0, 66.77 W, 1905 MHz, 7600 MHz;1, P0, 64.92 W, 1905 MHz, 7600 MHz;
+20s 0, P0, 57.65 W, 1350 MHz, 7600 MHz;1, P0, 57.35 W, 1350 MHz, 7600 MHz;
+30s 0, P8, 15.10 W, 645 MHz, 405 MHz;1, P0, 57.24 W, 1350 MHz, 7600 MHz;
+40s 0, P8, 15.16 W, 645 MHz, 405 MHz;1, P8, 17.75 W, 645 MHz, 405 MHz;
+50s 0, P8, 15.04 W, 645 MHz, 405 MHz;1, P8, 18.01 W, 645 MHz, 405 MHz;
+60s 0, P8, 15.50 W, 645 MHz, 405 MHz;1, P8, 17.66 W, 645 MHz, 405 MHz;
+70s 0, P8, 15.72 W, 645 MHz, 405 MHz;1, P8, 18.45 W, 645 MHz, 405 MHz;
+80s 0, P8, 14.23 W, 645 MHz, 405 MHz;1, P8, 17.99 W, 645 MHz, 405 MHz;
+90s 0, P8, 15.33 W, 645 MHz, 405 MHz;1, P8, 17.23 W, 645 MHz, 405 MHz;
+100s 0, P8, 15.44 W, 645 MHz, 405 MHz;1, P8, 17.82 W, 645 MHz, 405 MHz;
+110s 0, P8, 14.30 W, 645 MHz, 405 MHz;1, P8, 17.36 W, 645 MHz, 405 MHz;
+120s 0, P8, 14.82 W, 645 MHz, 405 MHz;1, P8, 17.83 W, 645 MHz, 405 MHz;
+130s 0, P8, 15.44 W, 645 MHz, 405 MHz;1, P8, 18.02 W, 645 MHz, 405 MHz;
+140s 0, P8, 14.27 W, 645 MHz, 405 MHz;1, P8, 18.46 W, 645 MHz, 405 MHz;
+150s 0, P8, 14.49 W, 645 MHz, 405 MHz;1, P8, 17.67 W, 645 MHz, 405 MHz;
+160s 0, P8, 14.57 W, 645 MHz, 405 MHz;1, P8, 17.73 W, 645 MHz, 405 MHz;
+170s 0, P8, 14.85 W, 645 MHz, 405 MHz;1, P8, 17.46 W, 645 MHz, 405 MHz;
+180s 0, P8, 13.79 W, 645 MHz, 405 MHz;1, P8, 17.69 W, 645 MHz, 405 MHz;
+190s 0, P8, 15.18 W, 645 MHz, 405 MHz;1, P8, 17.70 W, 645 MHz, 405 MHz;
+200s 0, P8, 15.30 W, 645 MHz, 405 MHz;1, P8, 17.92 W, 645 MHz, 405 MHz;
+210s 0, P8, 13.77 W, 645 MHz, 405 MHz;1, P8, 18.53 W, 645 MHz, 405 MHz;
+220s 0, P8, 14.87 W, 645 MHz, 405 MHz;1, P8, 18.36 W, 645 MHz, 405 MHz;
+230s 0, P8, 13.78 W, 645 MHz, 405 MHz;1, P8, 17.73 W, 645 MHz, 405 MHz;
+240s 0, P8, 14.67 W, 645 MHz, 405 MHz;1, P8, 17.87 W, 645 MHz, 405 MHz;
+250s 0, P8, 14.61 W, 645 MHz, 405 MHz;1, P8, 18.08 W, 645 MHz, 405 MHz;
+260s 0, P8, 14.39 W, 645 MHz, 405 MHz;1, P8, 17.96 W, 645 MHz, 405 MHz;
+270s 0, P8, 14.09 W, 645 MHz, 405 MHz;1, P8, 17.85 W, 645 MHz, 405 MHz;
+280s 0, P8, 16.29 W, 645 MHz, 405 MHz;1, P8, 19.16 W, 645 MHz, 405 MHz;
+290s 0, P8, 15.98 W, 645 MHz, 405 MHz;1, P8, 18.94 W, 645 MHz, 405 MHz;
+300s 0, P8, 15.33 W, 645 MHz, 405 MHz;1, P8, 18.50 W, 645 MHz, 405 MHz;
+310s 0, P8, 16.29 W, 645 MHz, 405 MHz;1, P8, 18.12 W, 645 MHz, 405 MHz;
+320s 0, P8, 16.78 W, 645 MHz, 405 MHz;1, P8, 17.58 W, 645 MHz, 405 MHz;
+330s 0, P8, 15.44 W, 645 MHz, 405 MHz;1, P8, 18.70 W, 645 MHz, 405 MHz;
+500 tok 41.3 t/s 500 tok 48.1 t/s 500 tok 39.1 t/s avg 42.868285291197346 
+500 tok 40.2 t/s 500 tok 54.6 t/s 500 tok 40.0 t/s avg 44.93873728542212 
+8k: 7935 tok, first 5.6s -> prefill 1423 t/s
+30k: 29982 tok, first 21.5s -> prefill 1395 t/s
+60k: 59800 tok, first 46.3s -> prefill 1291 t/s
+gpu0 rx max 5170 avg 4042 MB/s, sm util avg 99
+gpu1 rx max 5318 avg 3778 MB/s, sm util avg 99
+cold: prompt 187064 tok, first 197.4s -> prefill 947 t/s; decode 54 tok = 34.2 t/s; needle OK; answer: '73915'
+cached: prompt 187072 tok, first 1.7s -> prefill 108843 t/s; decode 425 tok = 22.8 t/s; needle OK; answer: 'Секретный код доступа, указанный в самом начале документа:\n\n**73915**\n\nДалее в д'
+idle after
+10s 0, P0, 198.72 W, 1905 MHz, 7600 MHz;1, P0, 181.95 W, 1905 MHz, 7600 MHz;
+20s 0, P0, 64.30 W, 1350 MHz, 7600 MHz;1, P0, 63.62 W, 1350 MHz, 7600 MHz;
+30s 0, P0, 64.14 W, 1350 MHz, 7600 MHz;1, P0, 62.90 W, 1350 MHz, 7600 MHz;
+40s 0, P0, 63.56 W, 1350 MHz, 7600 MHz;1, P0, 62.48 W, 1350 MHz, 7600 MHz;
+50s 0, P8, 19.77 W, 645 MHz, 405 MHz;1, P8, 19.16 W, 645 MHz, 405 MHz;
+60s 0, P8, 18.35 W, 645 MHz, 405 MHz;1, P8, 19.26 W, 645 MHz, 405 MHz;
+70s 0, P8, 17.09 W, 645 MHz, 405 MHz;1, P8, 19.11 W, 645 MHz, 405 MHz;
+80s 0, P8, 16.83 W, 645 MHz, 405 MHz;1, P8, 19.02 W, 645 MHz, 405 MHz;
+90s 0, P8, 16.73 W, 645 MHz, 405 MHz;1, P8, 18.20 W, 645 MHz, 405 MHz;
+100s 0, P8, 16.53 W, 645 MHz, 405 MHz;1, P8, 18.14 W, 645 MHz, 405 MHz;
+110s 0, P8, 17.82 W, 645 MHz, 405 MHz;1, P8, 17.74 W, 645 MHz, 405 MHz;
+120s 0, P8, 16.43 W, 645 MHz, 405 MHz;1, P8, 18.19 W, 645 MHz, 405 MHz;
+130s 0, P8, 14.62 W, 645 MHz, 405 MHz;1, P8, 18.07 W, 645 MHz, 405 MHz;
+140s 0, P8, 15.55 W, 645 MHz, 405 MHz;1, P8, 18.23 W, 645 MHz, 405 MHz;
+150s 0, P8, 14.79 W, 645 MHz, 405 MHz;1, P8, 17.74 W, 645 MHz, 405 MHz;
+160s 0, P8, 14.92 W, 645 MHz, 405 MHz;1, P8, 18.03 W, 645 MHz, 405 MHz;
+170s 0, P8, 15.01 W, 645 MHz, 405 MHz;1, P8, 18.37 W, 645 MHz, 405 MHz;
+180s 0, P8, 16.13 W, 645 MHz, 405 MHz;1, P8, 17.89 W, 645 MHz, 405 MHz;
+190s 0, P8, 15.09 W, 645 MHz, 405 MHz;1, P8, 18.19 W, 645 MHz, 405 MHz;
+200s 0, P8, 14.51 W, 645 MHz, 405 MHz;1, P8, 17.70 W, 645 MHz, 405 MHz;
+210s 0, P8, 14.94 W, 645 MHz, 405 MHz;1, P8, 17.99 W, 645 MHz, 405 MHz;
+220s 0, P8, 13.83 W, 645 MHz, 405 MHz;1, P8, 17.58 W, 645 MHz, 405 MHz;
+230s 0, P8, 14.03 W, 645 MHz, 405 MHz;1, P8, 16.87 W, 645 MHz, 405 MHz;
+240s 0, P8, 14.79 W, 645 MHz, 405 MHz;1, P8, 16.82 W, 645 MHz, 405 MHz;
+250s 0, P8, 14.73 W, 645 MHz, 405 MHz;1, P8, 18.06 W, 645 MHz, 405 MHz;
+260s 0, P8, 14.78 W, 645 MHz, 405 MHz;1, P8, 17.67 W, 645 MHz, 405 MHz;
+270s 0, P8, 14.20 W, 645 MHz, 405 MHz;1, P8, 17.61 W, 645 MHz, 405 MHz;
+280s 0, P8, 14.56 W, 645 MHz, 405 MHz;1, P8, 17.58 W, 645 MHz, 405 MHz;
+290s 0, P8, 13.95 W, 645 MHz, 405 MHz;1, P8, 17.14 W, 645 MHz, 405 MHz;
+300s 0, P8, 15.18 W, 645 MHz, 405 MHz;1, P8, 17.00 W, 645 MHz, 405 MHz;
+310s 0, P8, 13.66 W, 645 MHz, 405 MHz;1, P8, 17.44 W, 645 MHz, 405 MHz;
+320s 0, P8, 13.38 W, 645 MHz, 405 MHz;1, P8, 17.32 W, 645 MHz, 405 MHz;
+330s 0, P8, 13.67 W, 645 MHz, 405 MHz;1, P8, 17.93 W, 645 MHz, 405 MHz;
+      1 2027-01-01 17:47:31.719  WARN  engine | Recalibrate stale device routes: 338 keys skipped
+      1 2027-01-01 17:47:31.928  WARN  engine | Recalibrate stale device routes: 336 keys skipped

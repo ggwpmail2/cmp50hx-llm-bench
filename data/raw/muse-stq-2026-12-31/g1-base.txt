@@ -1,0 +1,8 @@
+## g1-base | --device 1 --kv-dtype int8 --spec dflash2
+0, 18637 MiB;1, 18655 MiB;
+8k: 7935 tok, first 6.6s -> prefill 1204 t/s
+30k: 29982 tok, first 28.0s -> prefill 1070 t/s
+60k: 59800 tok, first 64.3s -> prefill 931 t/s
+500 tok 48.0 t/s 500 tok 83.8 t/s 500 tok 48.5 t/s avg 60.104317898480836 
+500 tok 48.4 t/s 500 tok 88.4 t/s 500 tok 48.4 t/s avg 61.73037839127439 
+500 tok 49.4 t/s 500 tok 65.2 t/s 500 tok 49.5 t/s avg 54.67530712658195 

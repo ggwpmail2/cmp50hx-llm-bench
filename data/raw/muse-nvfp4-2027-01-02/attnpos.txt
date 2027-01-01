@@ -1,0 +1,7 @@
+## attnpos | --devices 0,1 --tensor-parallel --tensor-parallel-transport host --spec dflash2 --kv-dtype int8 --tensor-attention positions
+START FAIL
+ninfer-serve: CUDA 12 backend
+2027-01-01 18:48:03.159  INFO  build 2026-12-30.2+e5c58ce (nvcc 12.9.86, 60 61 70 75 80 86 89)
+2027-01-01 18:48:03.162  INFO  starting engine
+2027-01-01 18:48:03.168  ERROR startup failed | starting engine | 6.37 ms
+2027-01-01 18:48:03.168  ERROR --tensor-attention and --invariant-attention apply to Qwen3_5ForCausalLM and Qwen3_5MoeForCausalLM artifacts
