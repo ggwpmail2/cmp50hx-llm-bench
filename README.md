@@ -70,4 +70,4 @@ python3 agent/run.py my-run ninfer/nothink --timeout 300
 | 2027-01-01 | PCIe 3.0 вместо 2.0 | Muse на weicj читает промпт 60k на 26 % быстрее | Завершён |
 | 2027-01-02 | Ускорение промпта Muse NVFP4 на NInfer, две карты | `--prefill-cublas --prefill-chunk 4096 --draft-tokens 5`: 1291 → 1941 t/s на 60k, но у weicj 3036. Агентских задач 21 из 24 | Не проверено, виноват ли cuBLAS в трёх провалах |
 
-Решение: для Muse на двух картах остаётся weicj. Дальше: обновить weicj с v0.3.8 до v0.3.10 и попробовать профиль INT4 с KV в FP8.
+Решение: для Muse на двух картах основной движок — QEngine (форк DmtryJS), weicj остаётся запасным.
