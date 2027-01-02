@@ -18,10 +18,12 @@
 | Muse Glimmer 1.5 30B INT4 | weicj vLLM-2080Ti-Definitive | готово |
 | Muse Glimmer 1.5 30B INT4 | vLLM 0.36.0 с патчами | готово |
 | Muse Glimmer 1.5 30B OrbitQuant 4 бита | NInfer 2026-12-30.2, одна карта | готово |
+| Muse Glimmer 1.5 30B INT4 | [QEngine, форк DmtryJS под sm_75](https://github.com/DmtryJS/QEngine), PCIe 3.0 | готово |
+| Muse Glimmer 1.5 30B INT4 | QEngine, форк DmtryJS, одна карта, PCIe 3.0 | только скорость |
 
 ## PCIe 3.0
 
-Таблица выше и вкладки моделей сняты на PCIe 2.0 x16. 2027-01-01 карты перевели на PCIe 3.0 x16 ([как это сделано](https://github.com/ggwpmail2/cmp50hx-unlock-full-power/tree/master/gen3)) и перемерили часть движков. Эти замеры стоят отдельно, на вкладке [PCIe 3.0](https://ggwpmail2.github.io/cmp50hx-llm-bench/#pcie3), данные в `data/pcie3.js`. Качество на PCIe 3.0 не проверяли.
+Таблица выше и вкладки моделей сняты на PCIe 2.0 x16, кроме QEngine: он измерен только на PCIe 3.0. 2027-01-01 карты перевели на PCIe 3.0 x16 ([как это сделано](https://github.com/ggwpmail2/cmp50hx-unlock-full-power/tree/master/gen3)) и перемерили часть движков. Эти замеры стоят отдельно, на вкладке [PCIe 3.0](https://ggwpmail2.github.io/cmp50hx-llm-bench/#pcie3), данные в `data/pcie3.js`. Качество на PCIe 3.0 проверяли только у QEngine.
 
 | Модель и движок | Промпт 60k, t/s | Код, t/s |
 |---|---|---|

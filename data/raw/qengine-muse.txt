@@ -1,0 +1,22 @@
+## qe-sm75
+0, 19617 MiB;1, 19605 MiB;
+500 tok 128.3 t/s 500 tok 208.5 t/s 500 tok 129.4 t/s avg 155.41196057502418 
+500 tok 126.8 t/s 500 tok 237.9 t/s 500 tok 130.0 t/s avg 164.92117185535292 
+500 tok 141.5 t/s 500 tok 203.1 t/s 500 tok 126.7 t/s avg 157.10003728161846 
+8k: 7935 tok, first 2.5s -> prefill 3147 t/s
+30k: 29982 tok, first 10.0s -> prefill 3011 t/s
+60k: 59800 tok, first 21.2s -> prefill 2818 t/s
+8k: 7956 tok, first 2.6s -> prefill 3102 t/s
+30k: 30051 tok, first 10.1s -> prefill 2983 t/s
+60k: 59837 tok, first 21.3s -> prefill 2814 t/s
+cold: prompt 187064 tok, first 81.6s -> prefill 2291 t/s; decode 54 tok = 219.3 t/s; needle OK; answer: '73915'
+cached: prompt 187072 tok, first 0.5s -> prefill 341602 t/s; decode 659 tok = 111.2 t/s; needle OK; answer: 'Секретный код доступа, указанный в самом начале документа, — **73915**.\n\nДалее в'
+SPEED_DONE
+
+russian: 0 cjk, 0 glued words, 14712 tok, 113.3 t/s
+start with warm page cache: 25.6 s
+
+Meeting analysis, closed text, only totals are published
+run 1: 119 s, quotes 24, verbatim 24
+run 2: 52 s, quotes 18, verbatim 18
+run 3: 74 s, quotes 18, verbatim 18

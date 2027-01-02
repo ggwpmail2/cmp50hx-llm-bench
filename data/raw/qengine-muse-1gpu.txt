@@ -1,0 +1,17 @@
+## qe-sm75-1gpu
+0, 0 MiB;1, 19631 MiB;
+500 tok 71.6 t/s 500 tok 118.6 t/s 500 tok 80.3 t/s avg 90.15573035094151 
+500 tok 75.6 t/s 500 tok 109.4 t/s 500 tok 75.7 t/s avg 86.8784155487607 
+500 tok 72.9 t/s 500 tok 108.2 t/s 500 tok 69.4 t/s avg 83.48501156669643 
+8k: 7935 tok, first 4.8s -> prefill 1649 t/s
+30k: 29982 tok, first 19.3s -> prefill 1555 t/s
+60k: 59800 tok, first 40.9s -> prefill 1464 t/s
+8k: 7956 tok, first 4.8s -> prefill 1644 t/s
+30k: 30051 tok, first 19.4s -> prefill 1552 t/s
+60k: 59837 tok, first 40.9s -> prefill 1462 t/s
+cold: prompt 187064 tok, first 157.9s -> prefill 1185 t/s; decode 54 tok = 146.6 t/s; needle OK; answer: '73915'
+cached: prompt 187072 tok, first 0.6s -> prefill 316521 t/s; decode 700 tok = 57.7 t/s; needle OK; answer: 'Секретный код доступа, указанный в самом начале документа:\n\n**73915**\n\nДалее сле'
+SPEED_DONE
+
+start with warm page cache: 13.8 s
+quality was not tested on one card
