@@ -1,0 +1,19 @@
+500 tok 38.3 t/s 500 tok 56.4 t/s 500 tok 36.0 t/s avg 43.56640181378341 
+500 tok 37.9 t/s 500 tok 54.5 t/s 500 tok 42.6 t/s avg 44.97472051945082 
+500 tok 40.2 t/s 500 tok 61.3 t/s 500 tok 37.9 t/s avg 46.44400655271814 
+8k: 7935 tok, first 4.5s -> prefill 1755 t/s
+30k: 29982 tok, first 17.7s -> prefill 1694 t/s
+60k: 59800 tok, first 36.8s -> prefill 1624 t/s
+8k: 7956 tok, first 4.6s -> prefill 1733 t/s
+30k: 30051 tok, first 17.7s -> prefill 1694 t/s
+60k: 59837 tok, first 36.8s -> prefill 1625 t/s
+cold: prompt 187064 tok, first 139.6s -> prefill 1340 t/s; decode 54 tok = 87.0 t/s; needle OK; answer: '73915'
+cached: prompt 187072 tok, first 2.0s -> prefill 92648 t/s; decode 648 tok = 32.1 t/s; needle OK; answer: 'Секретный код доступа, указанный в самом начале документа, — **73915**.\n\nДалее с'
+
+russian: ninfer: {'cjk': 0, 'glue': 0, 'lat': 381, 'tok': 14552} 36.6 t/s []
+start: 93 s
+
+Meeting analysis, closed text, only totals are published
+run 1: 257 s, quotes 28, verbatim 28
+run 2: 191 s, quotes 21, verbatim 21
+run 3: 161 s, quotes 20, verbatim 20

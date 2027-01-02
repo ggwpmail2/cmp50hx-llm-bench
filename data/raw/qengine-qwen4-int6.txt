@@ -1,0 +1,31 @@
+## qwen4 int6
+500 tok 70.3 t/s 500 tok 203.7 t/s 500 tok 159.7 t/s avg 144.53765513607314 
+500 tok 162.9 t/s 500 tok 219.7 t/s 500 tok 157.1 t/s avg 179.87122129622085 
+500 tok 159.9 t/s 500 tok 203.4 t/s 500 tok 166.4 t/s avg 176.56541001506457 
+4k: 7978 tok, first 3.4s -> prefill 2371 t/s
+15k: 30035 tok, first 9.0s -> prefill 3341 t/s
+30k: 59886 tok, first 15.3s -> prefill 3908 t/s
+4k: 8039 tok, first 2.5s -> prefill 3153 t/s
+15k: 29982 tok, first 6.7s -> prefill 4505 t/s
+30k: 59959 tok, first 13.8s -> prefill 4351 t/s
+cold: prompt 187523 tok, first 51.4s -> prefill 3650 t/s; decode 6 tok = 141.2 t/s; needle OK; answer: '73915'
+cached: prompt 187532 tok, first 5.4s -> prefill 34720 t/s; decode 300 tok = 126.5 t/s; needle OK; answer: 'Секретный код доступа: **73915**\n\n---\n\nЧто касается «подробного рассказа о проек'
+SPEED_DONE
+
+russian, no script ban: ninfer: {'cjk': 22, 'glue': 2, 'lat': 118, 'tok': 6776} 131.1 t/s ['简', '单', '延', '长', 'publicкому', '工', '厂', '备']
+
+## with CJK ban (--logit-bias-file)
+267 tok 145.6 t/s 500 tok 205.8 t/s 500 tok 157.1 t/s avg 169.50180515791592 
+500 tok 184.3 t/s 500 tok 203.9 t/s 500 tok 177.1 t/s avg 188.43500649310604 
+russian: ninfer: {'cjk': 0, 'glue': 5, 'lat': 77, 'tok': 6740} 133.3 t/s ['publicкому', 'utopической', 'файловая_share', 'сVictorом', 'spontannные']
+start: 84-89 s
+
+Meeting analysis, closed text, only totals are published
+thinking, no response_format
+run 1: 176 s, quotes 30, verbatim 30
+run 2: 74 s, quotes 28, verbatim 28
+run 3: 172 s, quotes 23, verbatim 23
+json_object, the engine turns thinking off
+run 1: 18 s, quotes 19, verbatim 16
+run 2: 15 s, quotes 22, verbatim 21
+run 3: 15 s, quotes 19, verbatim 14
